@@ -1,0 +1,205 @@
+import Foundation
+
+/// Visual draft mapping. Does not classify visibility, hazards or snow accumulation.
+struct WeatherEffectConfiguration: Equatable {
+    var sky: SkyPreviewLevel = .unknown
+    var solarPhase: SolarPhase = .unknown
+    var precipitation = "none"
+    var rain: RainPreviewLevel = .light
+    var wind: WindPreviewLevel = .calm
+
+    var backgroundAsset: String {
+        if solarPhase == .night {
+            if precipitation == "rain" || precipitation == "rain_snow" { return "WeatherNightWet" }
+            if sky == .overcast || sky == .unknown { return "WeatherNightOvercast" }
+            return sky == .partlyCloudy ? "WeatherNightPartlyCloudy" : "WeatherNightClear"
+        }
+        if sky == .overcast && (precipitation == "rain" || precipitation == "rain_snow") {
+            return "WeatherWet"
+        }
+        return sky.asset
+    }
+
+    var rainFactor: CGFloat {
+        switch precipitation {
+        case "rain": 1
+        case "rain_snow": 0.5
+        default: 0
+        }
+    }
+    var snowRate: CGFloat {
+        switch precipitation {
+        case "snow": 22
+        case "rain_snow": 14
+        default: 0
+        }
+    }
+}
+
+extension WeatherDeveloperValues {
+    func effectConfiguration(sky: SkyPreviewLevel, rain: RainPreviewLevel, wind: WindPreviewLevel) -> WeatherEffectConfiguration {
+        guard !slotMissing else { return WeatherEffectConfiguration() }
+        var result = WeatherEffectConfiguration(sky: sky, precipitation: displayPrecipitation)
+        if manualEffects {
+            result.rain = rain
+            result.wind = wind
+        } else {
+            func level(_ value: Double) -> RainPreviewLevel {
+                if value < 3 { return .light }
+                if value < 15 { return .moderate }
+                if value < 30 { return .heavy }
+                return .intense
+            }
+            // Never divide a daily total into an invented hourly rate.
+            if abs(periodEnd.timeIntervalSince(periodStart) - 3600) < 1 {
+                if amountKind == "exact" { result.rain = level(amount) }
+                if amountKind == "range", upperUnbounded && lower >= 30 {
+                    result.rain = .intense
+                } else if amountKind == "range", !upperUnbounded, upper > lower {
+                    let top = upperInclusive ? upper : upper.nextDown
+                    if level(lower) == level(top) { result.rain = level(lower) }
+                }
+            }
+            if !missing.contains("wind"), let speed = numbers["wind"] {
+                result.wind = speed < 2 ? .calm : speed < 5 ? .light : speed < 9 ? .moderate : .strong
+            }
+        }
+        return result
+    }
+}
+
+enum RainPreviewLevel: String, CaseIterable, Identifiable {
+    case none = "비 없음"
+    case light = "약한 비 · 1mm/h"
+    case moderate = "보통 비 · 7mm/h"
+    case heavy = "강한 비 · 20mm/h"
+    case intense = "매우 강한 비 · 35mm/h"
+    var id: String { rawValue }
+    var density: CGFloat {
+        switch self {
+        case .none: 0
+        case .light: 0.35
+        case .moderate: 1
+        case .heavy: 2
+        case .intense: 3
+        }
+    }
+}
+
+enum WindPreviewLevel: String, CaseIterable, Identifiable {
+    case calm = "잔잔함 · 1m/s"
+    case light = "약한 바람 · 3m/s"
+    case moderate = "제법 부는 바람 · 7m/s"
+    case strong = "강한 바람 · 12m/s"
+    var id: String { rawValue }
+    var angle: CGFloat {
+        switch self {
+        case .calm: 0
+        case .light: 0.12
+        case .moderate: 0.30
+        case .strong: 0.52
+        }
+    }
+}
+
+
+/// Six approved daytime compositions; presets are explicit design inspection, not API data.
+enum WeatherDesignPreset: String, CaseIterable, Identifiable {
+    case clear, partlyCloudy, overcast, rain, snow, mixed
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .clear: "맑음"
+        case .partlyCloudy: "구름 많음"
+        case .overcast: "흐림"
+        case .rain: "비"
+        case .snow: "눈"
+        case .mixed: "비·눈 혼합"
+        }
+    }
+    var sky: SkyPreviewLevel {
+        switch self {
+        case .clear: .sunny
+        case .partlyCloudy: .partlyCloudy
+        default: .overcast
+        }
+    }
+    var precipitation: String {
+        switch self {
+        case .rain: "rain"
+        case .snow: "snow"
+        case .mixed: "rain_snow"
+        default: "none"
+        }
+    }
+    var values: WeatherDeveloperValues {
+        var value = WeatherDeveloperValues()
+        value.precipitation = precipitation
+        value.amount = precipitation == "none" ? 0 : 7
+        value.periodEnd = value.periodStart.addingTimeInterval(3600)
+        value.numbers["wind"] = 3
+        return value
+    }
+}
+
+extension WeatherHour {
+    var effects: WeatherEffectConfiguration {
+        var values = WeatherDeveloperValues()
+        values.precipitation = precipitationType ?? "null"
+        values.numbers = [:]
+        values.numbers["wind"] = windSpeedMps
+        values.amountKind = "null"
+        if let amount = precipitationAmount, amount.unit == "mm",
+           let start = WeatherClock.instant(amount.periodStart),
+           let end = WeatherClock.instant(amount.periodEnd), start < end {
+            values.periodStart = start
+            values.periodEnd = end
+            if amount.kind == "exact", let value = amount.value, value >= 0, value.isFinite {
+                values.amountKind = "exact"; values.amount = value
+            } else if amount.kind == "range", let lower = amount.lowerBound, lower >= 0,
+                      amount.upperBound == nil || amount.upperBound! > lower {
+                values.amountKind = "range"
+                values.lower = lower
+                values.upper = amount.upperBound ?? 0
+                values.upperUnbounded = amount.upperBound == nil
+                values.lowerInclusive = amount.lowerInclusive ?? true
+                values.upperInclusive = amount.upperInclusive ?? false
+            }
+        }
+        return values.effectConfiguration(sky: SkyPreviewLevel(apiValue: sky), rain: .light, wind: .calm)
+    }
+}
+extension SkyPreviewLevel {
+    init(apiValue: String?) {
+        switch apiValue {
+        case "clear": self = .sunny
+        case "partly_cloudy": self = .partlyCloudy
+        case "cloudy": self = .overcast
+        default: self = .unknown
+        }
+    }
+}
+extension WeatherEffectConfiguration {
+    var title: String {
+        switch precipitation {
+        case "rain": "비"
+        case "snow": "눈"
+        case "rain_snow": "비·눈 혼합"
+        default: sky.rawValue
+        }
+    }
+    var symbol: String {
+        switch precipitation {
+        case "rain": "cloud.rain"
+        case "snow": "cloud.snow"
+        case "rain_snow": "cloud.sleet"
+        default:
+            switch sky {
+            case .sunny: solarPhase == .night ? "moon" : "sun.max"
+            case .partlyCloudy: "cloud"
+            case .overcast: "cloud.fill"
+            case .unknown: "questionmark"
+            }
+        }
+    }
+}

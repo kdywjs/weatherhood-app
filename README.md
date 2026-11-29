@@ -1,0 +1,69 @@
+# Weatherhood iOS
+
+Swift 6·SwiftUI·SpriteKit 기반 iOS 17+ 앱이다. 외부 패키지는 사용하지 않는다. LINE Seed KR Regular/Bold를 번들에서 등록하며 시스템 UI와 SF Symbols는 OS 서체를 사용한다.
+
+기능 원본: [날씨 표현](https://github.com/kdywjs/weatherhood-specs/blob/main/specs/weather-presentation/requirements.md), [주간 날씨](https://github.com/kdywjs/weatherhood-specs/blob/main/specs/weather-information/requirements.md). 계약: [오늘 날씨](https://github.com/kdywjs/weatherhood-specs/blob/main/contracts/today-weather-api.md), [주간 날씨](https://github.com/kdywjs/weatherhood-specs/blob/main/contracts/weekly-weather-api.md), [지역](https://github.com/kdywjs/weatherhood-specs/blob/main/contracts/region-api.md).
+
+## 실행과 설정
+
+`Weatherhood.xcodeproj` → Weatherhood scheme → iPhone Simulator → Run. 임시 bundle ID는 `com.example.weatherhood`다. 공개 개발 API의 HTTPS 주소는 `WeatherAPI.swift`에 있다. 공급처 인증키·Apple 키는 앱에 넣지 않는다. ATS 예외나 인증서 검증 우회는 없다.
+
+처음 실행하면 지역 검색을 열며 조회할 행정동을 선택한다. 현재 위치 버튼은 사용 중 위치 권한과 공개 좌표 변환 API를 연결한다. 로그인·개인 지역 저장·재실행 복원은 이번 범위에 포함하지 않는다. 검색 선택은 공개 날씨 조회 대상만 바꾼다.
+
+현재 기온은 current, 시간 탐색 기온·하늘·강수·풍속은 해당 hourly 슬롯을 사용한다. 오늘 날짜·일출·일몰은 서버 응답에서 받는다. 주간은 확보된 날짜와 오전·오후를 표시한다. 누락을 샘플·0으로 채우지 않는다. 선택 시간은 최초/현재 복귀 시 한국 현재 시각이다. 재생은 검토용 1초당 1시간이다.
+
+## 코드 구조
+
+- `WeatherAPI.swift`: 공개 URLSession 클라이언트, 응답 모델, 한국 날짜와 태양 경계 판정.
+- `LiveWeatherStore.swift`: 메인 액터의 조회 상태, 부분 실패, 재시도 대기, 지역·날짜 격리. 앱 활성 중 10분 경과나 날짜 변경 시 갱신한다. 프레임마다 요청하지 않는다.
+- `MainWeatherView.swift`: 고정 배경과 시간 탐색·주간 전환. `MainWeatherState`의 시간 조작을 재사용하지만 가상 예보를 실서비스 값으로 표시하지 않는다.
+- `WeatherRegionSearch.swift`, `CurrentLocationSection.swift`: 공개 검색·페이지 추가 조회와 CoreLocation 단일 위치 확인.
+- `WeatherInfoView.swift`: 오전·오후 주간 목록과 결측 대응 기온 막대.
+- `WeatherEffectConfiguration.swift`, `RainBackground.swift`: 화면용 강수 분류와 SpriteKit 효과. 눈의 양은 mm로 추정하지 않는다.
+- `WeatherDeveloperSettings.swift`: 테스트 데이터와 Debug 설정 화면.
+
+## 디자인 미리보기
+
+개발자 모드에서 맑음·구름 많음·흐림·비·눈·비/눈 혼합을 선택한다. `디자인 조명`의 낮·밤·정보 없음은 미리보기에만 적용된다. 종료하면 실제 API 판정으로 돌아간다. 수치 패널은 `테스트 수치 표시`로 열 수 있다. 개발자 버튼은 드래그로 이동하고 탭하면 설정 팝오버가 열린다. 위치는 앱 실행 중 유지되며 접근성 동작으로 초기화할 수 있다.
+
+배경은 UrbanSunny를 기준으로 만든 `WeatherPartlyCloudy`, `WeatherOvercast`, `WeatherWet`와 `WeatherNightClear`, `WeatherNightPartlyCloudy`, `WeatherNightOvercast`, `WeatherNightWet`를 사용한다. 구름 레이어는 하늘 영역에서 은은하게 움직인다. 비·눈·튀김은 이미지에 그리지 않고 SpriteKit으로 표시한다. 기존 원화는 보존한다. 밤에는 햇빛 연출을 끄고 달·별을 자동 추가하지 않는다.
+
+실제 낮·밤은 유효한 같은 지역·날짜의 일출 이상~일몰 미만을 낮으로, 나머지를 밤으로 판정한다. 한쪽 누락·파싱 실패·날짜 불일치·역순이면 미정이다. 박명·고정 06~18시 판정은 없다.
+
+Debug 실행 옵션:
+
+- `WEATHERHOOD_REGION_ID`: 시작 시 조회할 내부 행정동 ID. API로 지역을 확인한 뒤 사용한다.
+- `WEATHERHOOD_SELECTED_MINUTE`: 0~1439의 검사 시각. 실제 서버의 해당 날짜 일출·일몰과 비교한다.
+- `WEATHERHOOD_DESIGN_PRESET`: clear / partlyCloudy / overcast / rain / snow / mixed.
+- `WEATHERHOOD_SOLAR_PREVIEW`: day / night / unknown. 디자인 미리보기 전용.
+- `WEATHERHOOD_SHOW_WEEKLY=1`: 주간 목록으로 시작한다.
+- `WEATHERHOOD_DEVELOPER_SETTINGS=1`: 개발자 설정 열기.
+
+## 미연동
+
+캐릭터와 배경은 한 장의 정지 이미지다. 자동 의상·우산·마스크·옷자락, Apple 로그인·개인 저장, 선택 날짜 상세 API는 미연동이다. 마이페이지의 닉네임은 로컬 미리보기다. 태양 판정과 지역 검색 연결이 계정 기능 완료를 뜻하지 않는다. API의 미세먼지는 모델에 보존하지만 자동 마스크·연무로 바꾸지 않는다.
+
+## 검증
+
+```sh
+xcodebuild -quiet -project Weatherhood.xcodeproj -scheme Weatherhood \
+  -configuration Debug -destination 'generic/platform=iOS Simulator' \
+  -derivedDataPath /tmp/weatherhood-derived-data CODE_SIGNING_ALLOWED=NO build
+
+xcrun swiftc -swift-version 6 Weatherhood/WeatherAPI.swift Weatherhood/LiveWeatherStore.swift \
+  Tests/WeatherAPIChecks.swift -o /tmp/weatherhood-api-checks
+/tmp/weatherhood-api-checks
+# 선택: 공개 개발 서버에서 단일 지역 확인
+/tmp/weatherhood-api-checks --live
+
+xcrun swiftc -swift-version 6 Weatherhood/WeatherAPI.swift Weatherhood/MainWeatherState.swift \
+  Weatherhood/WeatherDeveloperSettings.swift Weatherhood/WeatherEffectConfiguration.swift \
+  Tests/WeatherEffectMappingChecks.swift -o /tmp/weatherhood-effect-checks
+/tmp/weatherhood-effect-checks
+```
+
+## 참고 및 검증
+
+2026-11-29: Debug·Release 시뮬레이터 빌드, API·태양 경계·날짜/지역 격리·null·503 대기·강수 매핑 검사 통과. 실제 개발 서버의 명동 표본에서 24개 시간 슬롯·주간 5일·일출 07:26·일몰 17:15를 확인했다. 이는 해당 날짜 단일 지역 검증이며 전국 자료 확보·실기기 성능·Apple 인증 검증을 대신하지 않는다. API 연결 전의 2026-11-15 샘플 검증은 Git 이력에 남아 있다.
+
+상단 지역명 배치, 날씨 상태의 텍스트 표시, 일출·일몰 카드 제거를 시뮬레이터에서 확인했다. 개발자 버튼은 실제 드래그 이동 후 탭하여 설정 팝오버가 열리는 것을 확인했다. 현재 위치 코드는 통합 빌드에 포함되지만 GPS 권한·실기기 전 과정은 이번 검증에서 확인하지 않았다.

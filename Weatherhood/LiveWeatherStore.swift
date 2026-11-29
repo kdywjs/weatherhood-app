@@ -1,0 +1,108 @@
+import Foundation
+import Combine
+
+@MainActor
+final class LiveWeatherStore: ObservableObject {
+    @Published private(set) var region: WeatherRegion?
+    @Published private(set) var today: TodayWeather?
+    @Published private(set) var weekly: WeeklyWeather?
+    @Published private(set) var loading = false
+    @Published private(set) var todayError: String?
+    @Published private(set) var weeklyError: String?
+    @Published private(set) var date = WeatherClock.dateKey()
+    @Published private(set) var todayRetryAt: Date?
+    @Published private(set) var weeklyRetryAt: Date?
+    let api: WeatherAPI
+    private var generation = UUID()
+    private var request: Task<Void, Never>?
+    private var loadedAt: Date?
+
+    init(api: WeatherAPI = WeatherAPI()) { self.api = api }
+
+    func select(_ region: WeatherRegion) {
+        self.region = region
+        todayRetryAt = nil
+        weeklyRetryAt = nil
+        refresh()
+    }
+    func refresh(now: Date = Date()) {
+        guard let region else { return }
+        request?.cancel()
+        generation = UUID()
+        let token = generation
+        date = WeatherClock.dateKey(now)
+        // Never relabel another day or region's payload as the selected context.
+        today = nil
+        weekly = nil
+        todayError = nil
+        weeklyError = nil
+        loading = true
+        loadedAt = now
+        let expectedDate = date
+        request = Task {
+            async let todayResult: Void = loadToday(region, date: expectedDate, token: token)
+            async let weeklyResult: Void = loadWeekly(region, date: expectedDate, token: token)
+            _ = await (todayResult, weeklyResult)
+            guard generation == token else { return }
+            loading = false
+        }
+    }
+    func refreshIfNeeded(now: Date = Date()) {
+        let newDate = WeatherClock.dateKey(now)
+        if newDate != date {
+            todayRetryAt = nil; weeklyRetryAt = nil
+            refresh(now: now)
+        } else if !loading, let loadedAt, now.timeIntervalSince(loadedAt) >= 600 {
+            refresh(now: now)
+        }
+    }
+    private func loadToday(_ region: WeatherRegion, date: String, token: UUID) async {
+        do {
+            if let retry = todayRetryAt, retry > Date() {
+                throw WeatherAPIError(code: "RETRY_WAIT", message: "날씨 재조회 대기 중이에요.", retryAfterSeconds: nil)
+            }
+            let result = try await api.today(region.id)
+            guard generation == token else { return }
+            guard result.region.id == region.id, result.date == date, result.timezone == "Asia/Seoul",
+                  Set(result.hourly.keys) == Set((0..<24).map { String(format: "%02d:00", $0) }) else {
+                throw URLError(.cannotParseResponse)
+            }
+            today = result
+            todayRetryAt = nil
+        } catch {
+            guard generation == token, !Task.isCancelled else { return }
+            todayError = Self.message(error)
+            if let seconds = (error as? WeatherAPIError)?.retryAfterSeconds {
+                todayRetryAt = Date().addingTimeInterval(Double(max(0, seconds)))
+            }
+        }
+    }
+    private func loadWeekly(_ region: WeatherRegion, date: String, token: UUID) async {
+        do {
+            if let retry = weeklyRetryAt, retry > Date() {
+                throw WeatherAPIError(code: "RETRY_WAIT", message: "주간 날씨 재조회 대기 중이에요.", retryAfterSeconds: nil)
+            }
+            let result = try await api.weekly(region.id)
+            guard generation == token else { return }
+            guard result.region.id == region.id, result.timezone == "Asia/Seoul",
+                  let start = WeatherClock.day(date),
+                  Set(result.daily.map(\.date)).count == result.daily.count,
+                  result.daily.allSatisfy({ day in
+                      guard let value = WeatherClock.day(day.date) else { return false }
+                      return value >= start && value < start.addingTimeInterval(7 * 86400)
+                  }) else { throw URLError(.cannotParseResponse) }
+            weekly = result
+            weeklyRetryAt = nil
+        } catch {
+            guard generation == token, !Task.isCancelled else { return }
+            weeklyError = Self.message(error)
+            if let seconds = (error as? WeatherAPIError)?.retryAfterSeconds {
+                weeklyRetryAt = Date().addingTimeInterval(Double(max(0, seconds)))
+            }
+        }
+    }
+    static func message(_ error: Error) -> String {
+        if let error = error as? WeatherAPIError { return error.message }
+        return "정보를 불러오지 못했어요. 연결 상태를 확인하고 다시 시도해 주세요."
+    }
+}

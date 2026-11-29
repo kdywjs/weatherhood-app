@@ -1,0 +1,94 @@
+import Foundation
+
+final class WeatherMockProtocol: URLProtocol, @unchecked Sendable {
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func startLoading() {
+        let url = request.url!
+        let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+        let region = query.first { $0.name == "regionId" }?.value ?? "A"
+        let body: Data
+        if region == "fail" {
+            body = Data(#"{"data":null,"error":{"code":"WEATHER_UNAVAILABLE","message":"잠시 후 다시 시도해 주세요.","retryAfterSeconds":300}}"#.utf8)
+        } else if url.path.hasSuffix("today") {
+            body = WeatherAPIChecks.fixture(region: region, date: WeatherClock.dateKey())
+        } else {
+            body = Data("{\"data\":{\"region\":{\"id\":\"\(region)\",\"name\":\"검사 지역\"},\"timezone\":\"Asia/Seoul\",\"daily\":[]},\"error\":null}".utf8)
+        }
+        client?.urlProtocol(self, didReceive: HTTPURLResponse(url: url, statusCode: region == "fail" ? 503 : 200, httpVersion: nil, headerFields: ["Content-Type":"application/json"])!, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: body)
+        client?.urlProtocolDidFinishLoading(self)
+    }
+    override func stopLoading() {}
+}
+@main
+struct WeatherAPIChecks {
+    static func fixture(region: String = "A", date: String = "2026-11-29", rise: String? = "2026-11-29T07:25:00+09:00", set: String? = "2026-11-29T17:15:00+09:00") -> Data {
+        var hours = Dictionary(uniqueKeysWithValues: (0..<24).map { (String(format: "%02d:00", $0), NSNull() as Any) })
+        hours["07:00"] = ["temperatureC": 0, "sky": "clear", "precipitationType": "none", "windSpeedMps": 0]
+        let object: [String: Any] = ["data": ["region": ["id": region, "name": "검사 지역"], "date": date, "timezone": "Asia/Seoul", "current": ["temperatureC": 4, "airQuality": NSNull()], "daily": ["temperatureMinC": NSNull(), "temperatureMaxC": 12, "sunriseAt": rise as Any? ?? NSNull(), "sunsetAt": set as Any? ?? NSNull()], "hourly": hours], "error": NSNull()]
+        return try! JSONSerialization.data(withJSONObject: object)
+    }
+    static func decode(_ data: Data) throws -> TodayWeather {
+        try JSONDecoder().decode(WeatherEnvelope<TodayWeather>.self, from: data).data!
+    }
+    @MainActor static func main() async throws {
+        let today = try decode(fixture())
+        func phase(_ minute: Int) -> SolarPhase { today.solarPhase(regionID: "A", selectedDate: "2026-11-29", minute: minute) }
+        precondition(phase(0) == .night && phase(444) == .night)
+        precondition(phase(445) == .day && phase(1034) == .day)
+        precondition(phase(1035) == .night && phase(1439) == .night)
+        precondition(phase(-1) == .unknown && phase(1440) == .unknown)
+        precondition(today.solarPhase(regionID: "B", selectedDate: today.date, minute: 600) == .unknown)
+        precondition(today.solarPhase(regionID: "A", selectedDate: "2026-11-30", minute: 600) == .unknown)
+        for (rise, set) in [(nil, "2026-11-29T17:15:00+09:00"), ("broken", nil), ("2026-11-28T07:25:00+09:00", "2026-11-29T17:15:00+09:00"), ("2026-11-29T18:00:00+09:00", "2026-11-29T17:15:00+09:00"), ("2026-11-29T17:15:00+09:00", "2026-11-29T17:15:00+09:00")] as [(String?, String?)] {
+            let invalid = try decode(fixture(rise: rise, set: set))
+            precondition(invalid.solarPhase(regionID: "A", selectedDate: today.date, minute: 600) == .unknown)
+        }
+        let utc = try decode(fixture(rise: "2026-11-28T22:25:00.000Z", set: "2026-11-29T08:15:00Z"))
+        precondition(utc.solarPhase(regionID: "A", selectedDate: today.date, minute: 445) == .day)
+        precondition(WeatherClock.dateKey(WeatherClock.instant("2026-11-29T15:00:00Z")!) == "2026-11-30")
+        precondition(WeatherClock.day("2026-02-30") == nil)
+        precondition(today.hourly.count == 24 && today.hour(at: 8 * 60) == nil)
+        precondition(today.hour(at: 7 * 60)?.temperatureC == 0 && today.hour(at: 7 * 60 + 59)?.temperatureC == 0)
+        precondition(today.daily.temperatureMinC == nil && today.current.temperatureC == 4)
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [WeatherMockProtocol.self]
+        let api = WeatherAPI(baseURL: URL(string: "https://weather.test")!, session: URLSession(configuration: configuration))
+        let result = try await api.today("A")
+        precondition(result.region.id == "A")
+        do { _ = try await api.today("fail"); preconditionFailure("503 must fail") }
+        catch let error as WeatherAPIError { precondition(error.retryAfterSeconds == 300) }
+        let store = LiveWeatherStore(api: api)
+        store.select(WeatherRegion(id: "A", name: "A"))
+        store.select(WeatherRegion(id: "B", name: "B"))
+        try await awaitLoad(store)
+        precondition(store.today?.region.id == "B" && store.weekly?.region.id == "B")
+        store.select(WeatherRegion(id: "fail", name: "fail"))
+        precondition(store.today == nil && store.weekly == nil)
+        try await awaitLoad(store)
+        precondition(store.todayError != nil && store.todayRetryAt != nil)
+        let next = WeatherClock.day(store.date)!.addingTimeInterval(86400)
+        store.refreshIfNeeded(now: next)
+        precondition(store.date == WeatherClock.dateKey(next) && store.today == nil)
+        try await awaitLoad(store)
+        print("PASS: sunrise/sunset boundaries, offsets, missing/invalid dates, region isolation, null slots, HTTP errors, region switching and midnight invalidation")
+        if CommandLine.arguments.contains("--live") {
+            let live = WeatherAPI()
+            let regions = try await live.regions("서울특별시 중구 명동")
+            guard let region = regions.items.first else { fatalError("No live region") }
+            let current = try await live.today(region.id)
+            let weekly = try await live.weekly(region.id)
+            precondition(current.region.id == region.id && current.hourly.count == 24)
+            precondition(current.date == WeatherClock.dateKey() && weekly.region.id == region.id)
+            print("LIVE: \(region.name), \(current.date), hourly=\(current.hourly.count), weekly=\(weekly.daily.count), sunrise=\(current.daily.sunriseAt ?? "null"), sunset=\(current.daily.sunsetAt ?? "null")")
+        }
+    }
+    @MainActor static func awaitLoad(_ store: LiveWeatherStore) async throws {
+        for _ in 0..<200 {
+            if !store.loading { return }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        preconditionFailure("Loading never finished")
+    }
+}
