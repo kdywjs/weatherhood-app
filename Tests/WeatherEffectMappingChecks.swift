@@ -3,6 +3,13 @@ import Foundation
 @main
 struct WeatherEffectMappingChecks {
     static func main() {
+        let clear = WeeklyWeather.HalfDay(forecastAt: nil, sky: "clear", precipitationType: "none")
+        let shower = WeeklyWeather.HalfDay(forecastAt: nil, sky: nil, precipitationType: "shower")
+        let day = WeeklyWeather.Day(date: "2026-11-29", temperatureMinC: 0, temperatureMaxC: 8,
+                                    morning: clear, afternoon: shower)
+        let summary = WeeklyPresentation(day: day, fallback: nil)
+        precondition(summary.summary == "오늘 오후 비" && summary.effects.symbol == "cloud.rain")
+        precondition(WeeklyPresentation(day: nil, fallback: clear.effects).summary == nil)
         var values = WeatherDeveloperValues()
         values.periodEnd = values.periodStart.addingTimeInterval(3600)
         func config() -> WeatherEffectConfiguration {

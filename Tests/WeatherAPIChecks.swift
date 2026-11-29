@@ -52,6 +52,10 @@ struct WeatherAPIChecks {
         precondition(today.hourly.count == 24 && today.hour(at: 8 * 60) == nil)
         precondition(today.hour(at: 7 * 60)?.temperatureC == 0 && today.hour(at: 7 * 60 + 59)?.temperatureC == 0)
         precondition(today.daily.temperatureMinC == nil && today.current.temperatureC == 4)
+        let midRange = Data(#"{"region":{"id":"A","name":"검사 지역"},"timezone":"Asia/Seoul","daily":[{"date":"2026-12-01","temperatureMinC":0,"temperatureMaxC":8,"morning":{"forecastAt":null,"sky":"clear","precipitationType":"none"},"afternoon":null}]}"#.utf8)
+        let midRangeWeek = try JSONDecoder().decode(WeeklyWeather.self, from: midRange)
+        precondition(midRangeWeek.daily.first?.morning?.sky == "clear")
+        precondition(midRangeWeek.daily.first?.morning?.forecastAt == nil)
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [WeatherMockProtocol.self]
         let api = WeatherAPI(baseURL: URL(string: "https://weather.test")!, session: URLSession(configuration: configuration))

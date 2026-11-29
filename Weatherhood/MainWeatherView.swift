@@ -70,6 +70,12 @@ struct MainWeatherView: View {
         return effects
     }
     private var backgroundAsset: String { displayedEffects.backgroundAsset }
+    private var weeklyPresentation: WeeklyPresentation {
+        WeeklyPresentation(day: live.weekly?.daily.first { $0.date == live.date },
+                           fallback: live.today?.hour(at: WeatherClock.minute()).map {
+                               WeatherEffectConfiguration(skyCode: $0.sky, precipitationType: $0.precipitationType)
+                           })
+    }
     private var backgroundShade: Double { 0 }
     // The thumb and forecast share a normalized position, regardless of screen width.
     private var weeklyProgress: CGFloat {
@@ -81,7 +87,7 @@ struct MainWeatherView: View {
             let height = max(560, geometry.size.height)
             ScrollView(.vertical) {
                 VStack(spacing: 0) {
-                    header
+                    header.opacity(1 - weeklyProgress)
                     if typeSize.isAccessibilitySize {
                         sceneContent(height: temperatureSize * 1.5 + 120)
                             .opacity(1 - weeklyProgress)
@@ -107,29 +113,18 @@ struct MainWeatherView: View {
             .allowsHitTesting(!showsWeekly)
             .accessibilityHidden(showsWeekly)
             .overlay(alignment: .top) {
-                WeatherInfoView(live: live)
-                            .scrollDisabled(false)
-                            .padding(.horizontal, 24)
-                            .padding(.top, typeSize.isAccessibilitySize ? 116 : 64)
-                            .contentShape(Rectangle())
-                            .simultaneousGesture(DragGesture(minimumDistance: 30).onEnded { value in
-                                guard value.translation.width > 60,
-                                      abs(value.translation.width) > abs(value.translation.height) * 1.5 else { return }
-                                closeWeekly()
-                            })
-                            .accessibilityAction(named: "주간 날씨 닫기", closeWeekly)
-                            .offset(x: geometry.size.width * (1 - weeklyProgress))
-                            .allowsHitTesting(showsWeekly && switcherDrag == 0)
-                            .accessibilityHidden(!showsWeekly)
+                WeatherInfoView(live: live, presentation: weeklyPresentation,
+                                chooseRegion: { showsRegionSearch = true }, close: closeWeekly)
+                    .offset(x: geometry.size.width * (1 - weeklyProgress))
+                    .allowsHitTesting(showsWeekly && switcherDrag == 0)
+                    .accessibilityHidden(!showsWeekly)
             }
             .clipped()
         }
         .safeAreaInset(edge: .bottom, spacing: 8) {
-            VStack(spacing: 0) {
             weatherSwitcher
                 .padding(.horizontal, 24)
                 .padding(.bottom, 8)
-            }
         }
         #if DEBUG || WEATHERHOOD_TESTING
         .overlay {
@@ -170,6 +165,9 @@ struct MainWeatherView: View {
                     .accessibilityHint("드래그하여 위치 이동, 탭하여 개발자 설정 열기")
                     .accessibilityAction(named: "버튼 위치 초기화") { developerPosition = nil }
             }
+            .opacity(1 - weeklyProgress)
+            .allowsHitTesting(!showsWeekly)
+            .accessibilityHidden(showsWeekly)
         }
         #endif
         .background {
@@ -182,7 +180,7 @@ struct MainWeatherView: View {
                     .clipped()
                     .overlay(Color.black.opacity(backgroundShade))
                     .overlay {
-                        if !reduceMotion {
+                        if !reduceMotion && weeklyProgress < 1 {
                             RainBackground(active: scenePhase == .active,
                                            rain: effectPreview ? previewRain : .moderate,
                                            wind: effectPreview ? previewWind : .light,
@@ -192,11 +190,34 @@ struct MainWeatherView: View {
                         }
                     }
                     .accessibilityHidden(true)
+                if weeklyProgress > 0 {
+                    // Same upper-right crop as the approved 300 × 652 slice of the 852 × 1846 home art.
+                    let size = backgroundGeometry.size
+                    let scale = max(size.width / 300, size.height / 652)
+                    let effects = weeklyPresentation.effects
+                    let asset = effects.precipitation == "rain" || effects.precipitation == "rain_snow"
+                        ? "WeatherWet" : effects.backgroundAsset
+                    Image(asset)
+                        .resizable()
+                        .frame(width: 852 * scale, height: 1846 * scale)
+                        .offset(x: -548 * scale, y: 0)
+                        .frame(width: size.width, height: size.height, alignment: .topLeading)
+                        .clipped()
+                        .overlay {
+                            if !reduceMotion && (effects.rainFactor > 0 || effects.snowRate > 0) {
+                                RainBackground(active: scenePhase == .active, rain: .moderate, wind: .light,
+                                               effects: effects)
+                            }
+                        }
+                        .opacity(weeklyProgress)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
             }
             .ignoresSafeArea()
         }
         .foregroundStyle(ink)
-        .preferredColorScheme(isNight ? .dark : .light)
+        .preferredColorScheme(!showsWeekly && isNight ? .dark : .light)
         .alert(item: $notice) { item in
             Alert(title: Text(item.title), message: Text(item.message), dismissButton: .default(Text("확인")))
         }
@@ -348,7 +369,9 @@ struct MainWeatherView: View {
             let segment = (geometry.size.width - 6) / 2
             let position = segment * weeklyProgress
             ZStack(alignment: .leading) {
-                Capsule().fill(.ultraThinMaterial).padding(.vertical, 4)
+                Capsule().fill(.ultraThinMaterial)
+                    .overlay { Capsule().fill(WeatherTheme.ink.opacity(0.43 * weeklyProgress)) }
+                    .padding(.vertical, 4)
                 Capsule()
                     .fill(.white.opacity(0.88))
                     .frame(width: segment, height: 30)
