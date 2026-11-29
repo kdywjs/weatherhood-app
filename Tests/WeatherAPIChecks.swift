@@ -59,7 +59,11 @@ struct WeatherAPIChecks {
         precondition(result.region.id == "A")
         do { _ = try await api.today("fail"); preconditionFailure("503 must fail") }
         catch let error as WeatherAPIError { precondition(error.retryAfterSeconds == 300) }
-        let store = LiveWeatherStore(api: api)
+        let suite = "WeatherhoodChecks." + UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = LiveWeatherStore(api: api, defaults: defaults)
+        precondition(store.region == nil)
         store.select(WeatherRegion(id: "A", name: "A"))
         store.select(WeatherRegion(id: "B", name: "B"))
         try await awaitLoad(store)
@@ -72,6 +76,24 @@ struct WeatherAPIChecks {
         store.refreshIfNeeded(now: next)
         precondition(store.date == WeatherClock.dateKey(next) && store.today == nil)
         try await awaitLoad(store)
+        // Recreate the store, as after terminating the app: errors must not clear the region.
+        let restored = LiveWeatherStore(api: api, defaults: defaults)
+        precondition(restored.region?.id == "fail" && restored.today == nil)
+        let chosen = WeatherRegion(id: "B", name: "B", shortName: "동", displayAddress: "검사 지역 동")
+        restored.select(chosen)
+        try await awaitLoad(restored)
+        let relaunched = LiveWeatherStore(api: api, defaults: UserDefaults(suiteName: suite)!)
+        precondition(relaunched.region == chosen && relaunched.today == nil)
+        relaunched.refresh()
+        try await awaitLoad(relaunched)
+        precondition(relaunched.today?.region.id == "B")
+        relaunched.select(WeatherRegion(id: "", name: "invalid"))
+        precondition(relaunched.region == chosen)
+        defaults.set(Data("corrupt".utf8), forKey: LiveWeatherStore.savedRegionKey)
+        precondition(LiveWeatherStore(api: api, defaults: defaults).region == nil)
+        defaults.set(try JSONEncoder().encode(WeatherRegion(id: " ", name: "bad")), forKey: LiveWeatherStore.savedRegionKey)
+        precondition(LiveWeatherStore(api: api, defaults: defaults).region == nil)
+        print("PASS: selected region persistence, relaunch, failure retention and corrupted storage")
         print("PASS: sunrise/sunset boundaries, offsets, missing/invalid dates, region isolation, null slots, HTTP errors, region switching and midnight invalidation")
         if CommandLine.arguments.contains("--live") {
             let live = WeatherAPI()

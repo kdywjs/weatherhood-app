@@ -6,11 +6,11 @@ Swift 6·SwiftUI·SpriteKit 기반 iOS 17+ 앱이다. 외부 패키지는 사용
 
 ## 실행과 설정
 
-`Weatherhood.xcodeproj` → Weatherhood scheme → iPhone Simulator → Run. 임시 bundle ID는 `com.example.weatherhood`다. 공개 개발 API의 HTTPS 주소는 `WeatherAPI.swift`에 있다. 공급처 인증키·Apple 키는 앱에 넣지 않는다. ATS 예외나 인증서 검증 우회는 없다.
+`Weatherhood.xcodeproj` → Weatherhood scheme → iPhone Simulator → Run. bundle ID는 `co.kr.ansandy.weatherhood`다. 공개 개발 API의 HTTPS 주소는 `WeatherAPI.swift`에 있다. 공급처 인증키·Apple 키는 앱에 넣지 않는다. ATS 예외나 인증서 검증 우회는 없다.
 
-처음 실행하면 지역 검색을 열며 조회할 행정동을 선택한다. 현재 위치 버튼은 사용 중 위치 권한과 공개 좌표 변환 API를 연결한다. 로그인·개인 지역 저장·재실행 복원은 이번 범위에 포함하지 않는다. 검색 선택은 공개 날씨 조회 대상만 바꾼다.
+처음 실행하면 현재 위치 또는 직접 검색으로 지역을 선택해야 한다. 선택 전에는 화면을 닫을 수 없다. 마지막 선택 지역의 ID·표시 정보를 로컬에 저장해 재실행 시 복원하고 날씨를 다시 조회한다. GPS 좌표나 날씨 응답을 영구 저장하지 않는다. 로그인·계정별 저장 목록은 별도 미연동 기능이다.
 
-현재 기온은 current, 시간 탐색 기온·하늘·강수·풍속은 해당 hourly 슬롯을 사용한다. 오늘 날짜·일출·일몰은 서버 응답에서 받는다. 주간은 확보된 날짜와 오전·오후를 표시한다. 누락을 샘플·0으로 채우지 않는다. 선택 시간은 최초/현재 복귀 시 한국 현재 시각이다. 재생은 검토용 1초당 1시간이다.
+현재 기온은 current, 시간 탐색 기온·하늘·강수·풍속은 해당 hourly 슬롯을 사용한다. 오늘 날짜·일출·일몰은 서버 응답에서 받는다. 주간은 확보된 날짜와 오전·오후를 표시한다. 누락을 샘플·0으로 채우지 않는다. 선택 시간은 최초/현재 복귀 시 한국 현재 시각이다. 시간은 연속 선의 점을 드래그해 탐색하고 `지금으로`로 복귀한다. 재생·되돌리기·아바타 꾸미기 하단 버튼은 제거했다.
 
 ## 코드 구조
 
@@ -25,6 +25,8 @@ Swift 6·SwiftUI·SpriteKit 기반 iOS 17+ 앱이다. 외부 패키지는 사용
 ## TestFlight 자동 배포
 
 `dev` push(PR 병합 포함) 시 `Deploy TestFlight`가 실행된다. 테스트 배포는 Release 최적화에 `WEATHERHOOD_TESTING` 컴파일 플래그를 추가하여 개발자 버튼과 상세 설정을 포함한다. 일반 Release 빌드는 플래그가 없으므로 개발자 UI가 제외된다. 인증서·프로비저닝·App Store Connect 키는 GitHub의 `testflight` 환경에서 사용하며 로컬 서명이 필요하지 않다. 업로드 성공 후 Apple 처리와 테스터 이용 가능 상태는 별도로 확인한다.
+
+로컬에서는 `Weatherhood-Testing` scheme의 Testing configuration으로 개발자 도구 포함 빌드를 실행할 수 있다.
 
 로컬 동일 구성 검증: 기존 Release 빌드 명령에 `SWIFT_ACTIVE_COMPILATION_CONDITIONS=WEATHERHOOD_TESTING`을 추가한다.
 
@@ -45,9 +47,13 @@ Debug 실행 옵션:
 - `WEATHERHOOD_SHOW_WEEKLY=1`: 주간 목록으로 시작한다.
 - `WEATHERHOOD_DEVELOPER_SETTINGS=1`: 개발자 설정 열기.
 
+메인 장식 기온 숫자는 승인된 둥근 시스템 서체와 날씨별 색·질감을 사용한다. 나머지 제품 텍스트는 LINE Seed KR를 유지한다. 원본 기준은 [타이포그래피](https://github.com/kdywjs/weatherhood-specs/blob/main/docs/typography.md)다.
+
 ## 미연동
 
 캐릭터와 배경은 한 장의 정지 이미지다. 자동 의상·우산·마스크·옷자락, Apple 로그인·개인 저장, 선택 날짜 상세 API는 미연동이다. 마이페이지의 닉네임은 로컬 미리보기다. 태양 판정과 지역 검색 연결이 계정 기능 완료를 뜻하지 않는다. API의 미세먼지는 모델에 보존하지만 자동 마스크·연무로 바꾸지 않는다.
+
+점프 없는 인사 모션은 [Blender 시안](DesignReference/character-motion/README.md)으로 보관한다. 앱 터치 동작에는 아직 연결하지 않았다.
 
 ## 검증
 
@@ -73,3 +79,5 @@ xcrun swiftc -swift-version 6 Weatherhood/WeatherAPI.swift Weatherhood/MainWeath
 2026-11-29: Debug·Release 시뮬레이터 빌드, API·태양 경계·날짜/지역 격리·null·503 대기·강수 매핑 검사 통과. 실제 개발 서버의 명동 표본에서 24개 시간 슬롯·주간 5일·일출 07:26·일몰 17:15를 확인했다. 이는 해당 날짜 단일 지역 검증이며 전국 자료 확보·실기기 성능·Apple 인증 검증을 대신하지 않는다. API 연결 전의 2026-11-15 샘플 검증은 Git 이력에 남아 있다.
 
 상단 지역명 배치, 날씨 상태의 텍스트 표시, 일출·일몰 카드 제거를 시뮬레이터에서 확인했다. 개발자 버튼은 실제 드래그 이동 후 탭하여 설정 팝오버가 열리는 것을 확인했다. 현재 위치 코드는 통합 빌드에 포함되지만 GPS 권한·실기기 전 과정은 이번 검증에서 확인하지 않았다.
+
+2026-11-29 메인 정비: 최신 dev에서 Testing·일반 Release 시뮬레이터 빌드, 지역 복원·손상 데이터·조회 실패 유지 및 기존 API·효과 매핑 검사 통과. Testing 산출물의 암호화 선언도 유지됨을 확인했다. 최초 검색 선택과 앱 종료 후 지역 복원은 앞선 시뮬레이터에서 확인했다. Blender 시안은 90프레임 발 고정·루트 이동 없음·작성 회전의 중립 복귀 검사를 통과했다. GPS 실기기 전 과정과 앱 내 인사 모션은 미검증/미연동이다.
