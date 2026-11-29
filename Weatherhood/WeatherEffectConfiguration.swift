@@ -3,9 +3,22 @@ import Foundation
 /// Visual draft mapping. Does not classify visibility, hazards or snow accumulation.
 struct WeatherEffectConfiguration: Equatable {
     var sky: SkyPreviewLevel = .unknown
+    var solarPhase: SolarPhase = .unknown
     var precipitation = "none"
     var rain: RainPreviewLevel = .light
     var wind: WindPreviewLevel = .calm
+
+    var backgroundAsset: String {
+        if solarPhase == .night {
+            if precipitation == "rain" || precipitation == "rain_snow" { return "WeatherNightWet" }
+            if sky == .overcast || sky == .unknown { return "WeatherNightOvercast" }
+            return sky == .partlyCloudy ? "WeatherNightPartlyCloudy" : "WeatherNightClear"
+        }
+        if sky == .overcast && (precipitation == "rain" || precipitation == "rain_snow") {
+            return "WeatherWet"
+        }
+        return sky.asset
+    }
 
     var rainFactor: CGFloat {
         switch precipitation {
@@ -89,3 +102,104 @@ enum WindPreviewLevel: String, CaseIterable, Identifiable {
     }
 }
 
+
+/// Six approved daytime compositions; presets are explicit design inspection, not API data.
+enum WeatherDesignPreset: String, CaseIterable, Identifiable {
+    case clear, partlyCloudy, overcast, rain, snow, mixed
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .clear: "맑음"
+        case .partlyCloudy: "구름 많음"
+        case .overcast: "흐림"
+        case .rain: "비"
+        case .snow: "눈"
+        case .mixed: "비·눈 혼합"
+        }
+    }
+    var sky: SkyPreviewLevel {
+        switch self {
+        case .clear: .sunny
+        case .partlyCloudy: .partlyCloudy
+        default: .overcast
+        }
+    }
+    var precipitation: String {
+        switch self {
+        case .rain: "rain"
+        case .snow: "snow"
+        case .mixed: "rain_snow"
+        default: "none"
+        }
+    }
+    var values: WeatherDeveloperValues {
+        var value = WeatherDeveloperValues()
+        value.precipitation = precipitation
+        value.amount = precipitation == "none" ? 0 : 7
+        value.periodEnd = value.periodStart.addingTimeInterval(3600)
+        value.numbers["wind"] = 3
+        return value
+    }
+}
+
+extension WeatherHour {
+    var effects: WeatherEffectConfiguration {
+        var values = WeatherDeveloperValues()
+        values.precipitation = precipitationType ?? "null"
+        values.numbers = [:]
+        values.numbers["wind"] = windSpeedMps
+        values.amountKind = "null"
+        if let amount = precipitationAmount, amount.unit == "mm",
+           let start = WeatherClock.instant(amount.periodStart),
+           let end = WeatherClock.instant(amount.periodEnd), start < end {
+            values.periodStart = start
+            values.periodEnd = end
+            if amount.kind == "exact", let value = amount.value, value >= 0, value.isFinite {
+                values.amountKind = "exact"; values.amount = value
+            } else if amount.kind == "range", let lower = amount.lowerBound, lower >= 0,
+                      amount.upperBound == nil || amount.upperBound! > lower {
+                values.amountKind = "range"
+                values.lower = lower
+                values.upper = amount.upperBound ?? 0
+                values.upperUnbounded = amount.upperBound == nil
+                values.lowerInclusive = amount.lowerInclusive ?? true
+                values.upperInclusive = amount.upperInclusive ?? false
+            }
+        }
+        return values.effectConfiguration(sky: SkyPreviewLevel(apiValue: sky), rain: .light, wind: .calm)
+    }
+}
+extension SkyPreviewLevel {
+    init(apiValue: String?) {
+        switch apiValue {
+        case "clear": self = .sunny
+        case "partly_cloudy": self = .partlyCloudy
+        case "cloudy": self = .overcast
+        default: self = .unknown
+        }
+    }
+}
+extension WeatherEffectConfiguration {
+    var title: String {
+        switch precipitation {
+        case "rain": "비"
+        case "snow": "눈"
+        case "rain_snow": "비·눈 혼합"
+        default: sky.rawValue
+        }
+    }
+    var symbol: String {
+        switch precipitation {
+        case "rain": "cloud.rain"
+        case "snow": "cloud.snow"
+        case "rain_snow": "cloud.sleet"
+        default:
+            switch sky {
+            case .sunny: solarPhase == .night ? "moon" : "sun.max"
+            case .partlyCloudy: "cloud"
+            case .overcast: "cloud.fill"
+            case .unknown: "questionmark"
+            }
+        }
+    }
+}

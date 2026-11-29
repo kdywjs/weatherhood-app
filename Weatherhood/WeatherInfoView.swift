@@ -1,240 +1,84 @@
 import SwiftUI
 
-/// Main-tab continuation that presents the weekly forecast without the character scene.
+/// Read-only weekly API results. Missing days are never filled with samples.
 struct WeatherInfoView: View {
-    @Binding var state: MainWeatherState
-    var componentOnly = false
-
+    @ObservedObject var live: LiveWeatherStore
     @Environment(\.dynamicTypeSize) private var typeSize
 
-    private var selectedScene: WeatherScene {
-        WeatherScene.forecast(state.selectedForecast.condition, minute: state.minute)
-    }
-
-    private var backgroundAsset: String {
-        switch selectedScene {
-        case .rain, .rainNight, .storm: "SceneRain"
-        case .snow, .cold: "SceneSnow"
-        case .cloudy, .wind: "SceneCloudy"
-        case .sunny, .hot, .dawn, .sunset, .night: "SceneSunny"
-        }
-    }
-
     var body: some View {
-        if componentOnly {
-            ScrollView(.vertical) {
-                weeklyForecast
-                    .padding(.bottom, 12)
-            }
-            .scrollIndicators(.hidden)
-        } else {
-        GeometryReader { geometry in
-            ZStack {
-                Image(backgroundAsset)
-                    .resizable()
-                    .scaledToFill()
-                    .frame(width: geometry.size.width, height: geometry.size.height)
-                    .clipped()
-                    .accessibilityHidden(true)
-
-                Color.black.opacity(0.10)
-                    .ignoresSafeArea()
-
-                ScrollView(.vertical) {
-                    VStack(alignment: .leading, spacing: 12) {
-                        header
-                        locationPill
-                        currentSummary
-                        insight
-                        weeklyForecast
-                    }
-                    .padding(.horizontal, 20)
-                    .padding(.bottom, 24)
+        ScrollView {
+            VStack(alignment: .leading, spacing: 12) {
+                Label("주간 날씨", systemImage: "calendar")
+                    .font(WeatherhoodTypography.font(.title2, weight: .bold))
+                if live.region == nil {
+                    Text("지역을 선택하면 주간 날씨를 볼 수 있어요.")
+                } else if live.loading && live.weekly == nil {
+                    ProgressView("주간 날씨 불러오는 중")
                 }
-                .scrollIndicators(.hidden)
-            }
-        }
-        .foregroundStyle(.white)
-        .preferredColorScheme(.dark)
-        .accessibilityElement(children: .contain)
-        }
-    }
-
-    private var header: some View {
-        Text("WEATHERHOOD")
-            .font(WeatherhoodTypography.font(.caption2, weight: .bold))
-            .tracking(3)
-            .frame(maxWidth: .infinity)
-            .frame(height: 44)
-            .padding(.top, 4)
-            .accessibilityAddTraits(.isHeader)
-    }
-
-    private var locationPill: some View {
-        HStack(spacing: 7) {
-            Image(systemName: "mappin.and.ellipse")
-            Text("서울 중구")
-            Image(systemName: "chevron.down")
-                .font(.system(size: 10, weight: .bold))
-        }
-        .font(WeatherhoodTypography.font(.caption, weight: .bold))
-        .foregroundStyle(WeatherTheme.ink)
-        .padding(.horizontal, 14)
-        .frame(minHeight: 44)
-        .background(.white.opacity(0.88), in: Capsule())
-        .accessibilityLabel("선택 지역 서울 중구")
-    }
-
-    private var currentSummary: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text("\(state.selectedForecast.temperature)°")
-                .font(WeatherhoodTypography.scaledFont(size: typeSize.isAccessibilitySize ? 76 : 88, weight: .bold))
-                .monospacedDigit()
-                .shadow(color: .black.opacity(0.20), radius: 2, x: 0, y: 2)
-
-            HStack(spacing: 10) {
-                Label(state.selectedForecast.condition.title, systemImage: state.selectedForecast.condition.symbol)
-                    .font(WeatherhoodTypography.font(.caption, weight: .bold))
-                    .foregroundStyle(WeatherTheme.ink)
-                    .padding(.horizontal, 14)
-                    .frame(minHeight: 44)
-                    .background(.white.opacity(0.88), in: Capsule())
-
-                Text("최저 \(state.selectedDay.low)° / 최고 \(state.selectedDay.high)°")
-                    .font(WeatherhoodTypography.font(.callout, weight: .bold))
-                    .shadow(color: .black.opacity(0.18), radius: 1, x: 0, y: 1)
-            }
-        }
-        .padding(.top, 4)
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel("현재 \(state.selectedForecast.temperature)도, \(state.selectedForecast.condition.title), 최저 \(state.selectedDay.low)도, 최고 \(state.selectedDay.high)도")
-    }
-
-    private var insight: some View {
-        HStack(spacing: 10) {
-            Image(systemName: "cloud.rain")
-                .foregroundStyle(.blue)
-            Text(rainInsight)
-                .font(WeatherhoodTypography.font(.callout, weight: .bold))
-                .foregroundStyle(WeatherTheme.ink)
-                .fixedSize(horizontal: false, vertical: true)
-            Spacer(minLength: 0)
-        }
-        .padding(.horizontal, 16)
-        .frame(minHeight: 58)
-        .background(.white.opacity(0.90), in: RoundedRectangle(cornerRadius: 18))
-        .accessibilityElement(children: .combine)
-    }
-
-    private var rainInsight: String {
-        state.selectedDay.condition == .rainy || state.selectedDay.condition == .rainAndWind
-            ? "오후 4시부터 비가 시작돼요"
-            : "오늘은 큰 비 소식이 없어요"
-    }
-
-    private var weeklyForecast: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Label("주간 날씨", systemImage: "calendar")
-                .font(WeatherhoodTypography.font(.title2, weight: .bold))
-                .foregroundStyle(WeatherTheme.ink)
-                .padding(.horizontal, 18)
-                .padding(.top, 18)
-                .padding(.bottom, 12)
-
-            VStack(spacing: 0) {
-                ForEach(state.days) { day in
-                    forecastRow(day)
-                        .accessibilityElement(children: .combine)
-
-                    if day.id != state.days.last?.id {
-                        Divider()
-                            .overlay(WeatherInfoPalette.violet.opacity(0.20))
-                            .padding(.horizontal, 16)
+                if let error = live.weeklyError {
+                    Text(error)
+                    Button("다시 불러오기") { live.refresh() }.disabled(live.loading)
+                }
+                if let weekly = live.weekly {
+                    if weekly.daily.isEmpty { Text("제공되는 주간 예보가 없어요.") }
+                    ForEach(weekly.daily.sorted { $0.date < $1.date }) { day in
+                        row(day)
+                        temperatureRange(day)
+                        if day.id != weekly.daily.sorted(by: { $0.date < $1.date }).last?.id { Divider() }
                     }
+                    Text("확보된 날짜의 예보만 표시해요. —는 정보 없음이에요.")
+                        .font(WeatherhoodTypography.font(.caption2))
                 }
             }
-            .padding(.horizontal, 12)
-            .padding(.bottom, 12)
+            .font(WeatherhoodTypography.font(.callout))
+            .foregroundStyle(WeatherTheme.ink)
+            .padding(18)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(.white.opacity(0.94), in: RoundedRectangle(cornerRadius: 24))
         }
-        .background(.white.opacity(0.90), in: RoundedRectangle(cornerRadius: 24))
+        .scrollIndicators(.hidden)
     }
-
-    private func forecastRow(_ day: DayForecast) -> some View {
-        HStack(spacing: 10) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(day.shortLabel)
+    private func row(_ day: WeeklyWeather.Day) -> some View {
+        let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 12)) : AnyLayout(HStackLayout(spacing: 12))
+        return layout {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(day.date == live.date ? "오늘" : String(day.date.suffix(5)).replacingOccurrences(of: "-", with: "."))
                     .font(WeatherhoodTypography.font(.body, weight: .bold))
-                Text(day.dateLabel + " (" + day.weekday + ")")
-                    .font(WeatherhoodTypography.font(.caption2))
-                    .foregroundStyle(WeatherTheme.ink.opacity(0.72))
-            }
-            .frame(width: 76, alignment: .leading)
-
-            VStack(spacing: 4) {
-                Image(systemName: day.condition.symbol)
-                    .font(.system(size: 24, weight: .regular))
-                    .foregroundStyle(day.condition == .sunny ? .yellow : .blue)
-                    .accessibilityHidden(true)
-                Text(day.condition.title)
-                    .font(WeatherhoodTypography.font(.caption2))
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            .frame(width: 44)
-
-            Text("\(day.low)° / \(day.high)°")
-                .font(WeatherhoodTypography.font(.callout, weight: .bold))
-                .monospacedDigit()
-                .frame(width: 82, alignment: .leading)
-
-            TemperatureRangeBar(low: day.low, high: day.high, allDays: state.days)
-                .frame(maxWidth: .infinity)
-
+                Text("\(WeatherClock.temperature(day.temperatureMinC)) / \(WeatherClock.temperature(day.temperatureMaxC))")
+                    .font(WeatherhoodTypography.font(.caption)).monospacedDigit()
+            }.frame(maxWidth: .infinity, alignment: .leading)
+            half("오전", value: day.morning)
+            half("오후", value: day.afternoon)
         }
-        .foregroundStyle(WeatherTheme.ink)
-        .padding(.horizontal, 8)
-        .frame(minHeight: 78)
-        .background(day.id == state.selectedDayIndex ? WeatherInfoPalette.violet.opacity(0.16) : .clear,
-                    in: RoundedRectangle(cornerRadius: 16))
-        .contentShape(Rectangle())
+        .padding(.vertical, 6)
+        .accessibilityElement(children: .combine)
     }
-}
-
-private struct TemperatureRangeBar: View {
-    let low: Int
-    let high: Int
-    let allDays: [DayForecast]
-
-    var body: some View {
-        GeometryReader { geometry in
-            let minimum = allDays.map(\.low).min() ?? low
-            let maximum = allDays.map(\.high).max() ?? high
-            let span = max(1, maximum - minimum)
-            let start = CGFloat(low - minimum) / CGFloat(span) * geometry.size.width
-            let width = CGFloat(high - low) / CGFloat(span) * geometry.size.width
-
-            ZStack(alignment: .leading) {
-                Capsule().fill(WeatherInfoPalette.violet.opacity(0.20))
-                Capsule()
-                    .fill(LinearGradient(colors: [.blue, WeatherInfoPalette.violet], startPoint: .leading, endPoint: .trailing))
-                    .frame(width: max(12, width))
-                    .offset(x: start)
-            }
+    @ViewBuilder private func temperatureRange(_ day: WeeklyWeather.Day) -> some View {
+        if let low = day.temperatureMinC, let high = day.temperatureMaxC, low <= high {
+            let minimum = live.weekly?.daily.compactMap(\.temperatureMinC).min() ?? low
+            let maximum = live.weekly?.daily.compactMap(\.temperatureMaxC).max() ?? high
+            GeometryReader { geometry in
+                let span = max(1, maximum - minimum)
+                let offset = CGFloat((low - minimum) / span) * geometry.size.width
+                let width = CGFloat((high - low) / span) * geometry.size.width
+                ZStack(alignment: .leading) {
+                    Capsule().fill(.indigo.opacity(0.12))
+                    Capsule().fill(LinearGradient(colors: [.blue, .purple], startPoint: .leading, endPoint: .trailing))
+                        .frame(width: min(max(3, width), max(0, geometry.size.width - offset))).offset(x: offset)
+                }
+            }.frame(height: 5).accessibilityHidden(true)
         }
-        .frame(height: 8)
-        .accessibilityLabel("최저 \(low)도에서 최고 \(high)도까지")
     }
-}
-
-private enum WeatherInfoPalette {
-    static let violet = Color(red: 149 / 255, green: 135 / 255, blue: 239 / 255)
-}
-
-private extension WeatherCondition {
-    var symbol: String {
-        switch self {
-        case .cloudy: "cloud"
-        case .sunny: "sun.max"
-        case .rainy, .rainAndWind: "cloud.rain"
-        }
+    private func half(_ title: String, value: WeeklyWeather.HalfDay?) -> some View {
+        var effects = WeatherEffectConfiguration(sky: SkyPreviewLevel(apiValue: value?.sky))
+        var values = WeatherDeveloperValues()
+        values.precipitation = value?.precipitationType ?? "null"
+        effects.precipitation = values.displayPrecipitation
+        return VStack(spacing: 4) {
+            Text(title).font(WeatherhoodTypography.font(.caption2))
+            Image(systemName: effects.symbol).font(.title3).foregroundStyle(.indigo).accessibilityHidden(true)
+            Text(value == nil ? "—" : effects.title)
+                .font(WeatherhoodTypography.font(.caption2))
+        }.frame(minWidth: 64)
     }
 }

@@ -1,61 +1,69 @@
 # Weatherhood iOS
 
-Swift 6·SwiftUI·SpriteKit 기반 iOS 앱이다. 외부 패키지 의존성은 없으며 Xcode에서 실행한다. 기능 요구사항의 원본은 [날씨 표현](https://github.com/kdywjs/weatherhood-specs/blob/main/specs/weather-presentation/requirements.md), [주간 날씨](https://github.com/kdywjs/weatherhood-specs/blob/main/specs/weather-information/requirements.md), [캐릭터 선택](https://github.com/kdywjs/weatherhood-specs/blob/main/specs/character-selection/requirements.md)이다.
+Swift 6·SwiftUI·SpriteKit 기반 iOS 17+ 앱이다. 외부 패키지는 사용하지 않는다. LINE Seed KR Regular/Bold를 번들에서 등록하며 시스템 UI와 SF Symbols는 OS 서체를 사용한다.
 
-## 현재 실행 범위
+기능 원본: [날씨 표현](https://github.com/kdywjs/weatherhood-specs/blob/main/specs/weather-presentation/requirements.md), [주간 날씨](https://github.com/kdywjs/weatherhood-specs/blob/main/specs/weather-information/requirements.md). 계약: [오늘 날씨](https://github.com/kdywjs/weatherhood-specs/blob/main/contracts/today-weather-api.md), [주간 날씨](https://github.com/kdywjs/weatherhood-specs/blob/main/contracts/weekly-weather-api.md), [지역](https://github.com/kdywjs/weatherhood-specs/blob/main/contracts/region-api.md).
 
-- 고정 도시 배경의 메인, 시간 탐색·재생, 주간 목록과 하단 텍스트 슬라이더, 마이페이지 스택 탐색.
-- SpriteKit 구름·빛·비·눈·혼합·풍속 효과와 Debug 개발자 설정. 셰이더·습도 안개·대기질 연무·기온 색감·고정 시각 낮밤은 사용하지 않는다.
-- LINE Seed KR Regular/Bold를 번들에서 등록하고 WeatherhoodTypography로 사용한다. 시스템 UI와 SF Symbols는 OS 서체다. [공통 서체](https://github.com/kdywjs/weatherhood-specs/blob/main/docs/typography.md)를 따른다.
-- 기존 마이페이지의 로컬 닉네임, 메뉴·계정 미리보기와 iOS 설정 이동을 유지한다. 실제 로그인·지역·계정·알림·캐릭터 저장은 미연동이다.
+## 실행과 설정
 
-## 샘플과 미연동
+`Weatherhood.xcodeproj` → Weatherhood scheme → iPhone Simulator → Run. 임시 bundle ID는 `com.example.weatherhood`다. 공개 개발 API의 HTTPS 주소는 `WeatherAPI.swift`에 있다. 공급처 인증키·Apple 키는 앱에 넣지 않는다. ATS 예외나 인증서 검증 우회는 없다.
 
-실제 날씨 API는 연결하지 않았다. 기본 시계는 2026-10-10 15:00, Asia/Seoul이며 7일·시간별 값은 샘플이다. 재생은 검토용 1초당 1시간이며 직전 샘플 값을 사용한다. 운영 데이터 보간이나 서버 제공 범위를 뜻하지 않는다.
+처음 실행하면 지역 검색을 열며 조회할 행정동을 선택한다. 현재 위치 버튼은 사용 중 위치 권한과 공개 좌표 변환 API를 연결한다. 로그인·개인 지역 저장·재실행 복원은 이번 범위에 포함하지 않는다. 검색 선택은 공개 날씨 조회 대상만 바꾼다.
 
-캐릭터와 도시 배경은 한 장의 정지 이미지다. 자동 의상·우산·마스크·옷자락 애니메이션은 자산·기준 확정 후 연결해야 한다. 날짜 행의 상세 이동은 없다. 현재 날짜 선택 메뉴도 제거되어 있다.
+현재 기온은 current, 시간 탐색 기온·하늘·강수·풍속은 해당 hourly 슬롯을 사용한다. 오늘 날짜·일출·일몰은 서버 응답에서 받는다. 주간은 확보된 날짜와 오전·오후를 표시한다. 누락을 샘플·0으로 채우지 않는다. 선택 시간은 최초/현재 복귀 시 한국 현재 시각이다. 재생은 검토용 1초당 1시간이다.
 
-일출·일몰은 최신 서버 계약에 추가됐지만 앱에는 아직 연결하지 않았다. 박명 필드도 현재 계약에 없으므로 새벽·해질녘 연동은 후속 작업이다. 12개 Urban 원화와 과거 디자인 자료는 보존하지만 시계로 밤·노을·일출을 임의 선택하지 않는다.
+## 코드 구조
 
-Debug 개발자 모드의 ‘스펙 전체 설정’에서 테스트값을 바꾼다. 미리보기를 켜면 하늘·강수·풍속을 적용하며 수동 비교를 켜면 강도 프리셋을 사용한다. 수치 정보와 효과를 분리한다. 최근·시간별 대기질 선택은 정보 표시용이다. 미리보기 종료 시 기본 샘플로 돌아간다.
+- `WeatherAPI.swift`: 공개 URLSession 클라이언트, 응답 모델, 한국 날짜와 태양 경계 판정.
+- `LiveWeatherStore.swift`: 메인 액터의 조회 상태, 부분 실패, 재시도 대기, 지역·날짜 격리. 앱 활성 중 10분 경과나 날짜 변경 시 갱신한다. 프레임마다 요청하지 않는다.
+- `MainWeatherView.swift`: 고정 배경과 시간 탐색·주간 전환. `MainWeatherState`의 시간 조작을 재사용하지만 가상 예보를 실서비스 값으로 표시하지 않는다.
+- `WeatherRegionSearch.swift`, `CurrentLocationSection.swift`: 공개 검색·페이지 추가 조회와 CoreLocation 단일 위치 확인.
+- `WeatherInfoView.swift`: 오전·오후 주간 목록과 결측 대응 기온 막대.
+- `WeatherEffectConfiguration.swift`, `RainBackground.swift`: 화면용 강수 분류와 SpriteKit 효과. 눈의 양은 mm로 추정하지 않는다.
+- `WeatherDeveloperSettings.swift`: 테스트 데이터와 Debug 설정 화면.
 
-## 코드 위치
+## 디자인 미리보기
 
-- `ContentView.swift`: 공유 상태, 스택 탐색, 마이페이지.
-- `MainWeatherState.swift`: 샘플과 재생·시간 탐색.
-- `MainWeatherView.swift`: 고정 배경, 주간 전환, 메인 UI.
-- `WeatherInfoView.swift`: 주간 목록과 기온 범위 막대. 이전 전체 화면 시안 코드가 일부 남아 있으며 현재 진입은 componentOnly이다.
-- `WeatherEffectConfiguration.swift`: 원본 분류·범위·누락과 배경 입력 매핑.
-- `RainBackground.swift`: SpriteKit 입자와 하늘 효과. 초기화 가드·입자 수 제한·비활성화 정지.
-- `WeatherDeveloperSettings.swift`: 테스트값·설정. 설정 화면은 Debug 빌드만 포함한다.
-- `Fonts/`: 공식 LINE Seed KR TTF와 SIL OFL 1.1.
-- `Assets.xcassets`, `DesignReference/`: 현재 이미지 및 과거 시안·검증 자료. 과거 캡처를 현재 동작 검증으로 간주하지 않는다.
+개발자 모드에서 맑음·구름 많음·흐림·비·눈·비/눈 혼합을 선택한다. `디자인 조명`의 낮·밤·정보 없음은 미리보기에만 적용된다. 종료하면 실제 API 판정으로 돌아간다. 수치 패널은 `테스트 수치 표시`로 열 수 있다. 개발자 버튼은 드래그로 이동하고 탭하면 설정 팝오버가 열린다. 위치는 앱 실행 중 유지되며 접근성 동작으로 초기화할 수 있다.
 
-## 실행
+배경은 UrbanSunny를 기준으로 만든 `WeatherPartlyCloudy`, `WeatherOvercast`, `WeatherWet`와 `WeatherNightClear`, `WeatherNightPartlyCloudy`, `WeatherNightOvercast`, `WeatherNightWet`를 사용한다. 구름 레이어는 하늘 영역에서 은은하게 움직인다. 비·눈·튀김은 이미지에 그리지 않고 SpriteKit으로 표시한다. 기존 원화는 보존한다. 밤에는 햇빛 연출을 끄고 달·별을 자동 추가하지 않는다.
 
-`Weatherhood.xcodeproj` → Weatherhood scheme → iPhone Simulator → Run.
+실제 낮·밤은 유효한 같은 지역·날짜의 일출 이상~일몰 미만을 낮으로, 나머지를 밤으로 판정한다. 한쪽 누락·파싱 실패·날짜 불일치·역순이면 미정이다. 박명·고정 06~18시 판정은 없다.
 
-iOS 17 이상, 임시 bundle ID `com.example.weatherhood`. 앱 아이콘·배포 서명·실기기 성능 검증은 후속 작업이다. Debug 환경변수 `WEATHERHOOD_DEVELOPER_SETTINGS=1`은 설정 화면을 열고, `WEATHERHOOD_PREVIEW_SCENE`은 보존된 디자인 장면을 명시적으로 확인할 때만 사용한다.
+Debug 실행 옵션:
 
-## 검증 명령
+- `WEATHERHOOD_REGION_ID`: 시작 시 조회할 내부 행정동 ID. API로 지역을 확인한 뒤 사용한다.
+- `WEATHERHOOD_SELECTED_MINUTE`: 0~1439의 검사 시각. 실제 서버의 해당 날짜 일출·일몰과 비교한다.
+- `WEATHERHOOD_DESIGN_PRESET`: clear / partlyCloudy / overcast / rain / snow / mixed.
+- `WEATHERHOOD_SOLAR_PREVIEW`: day / night / unknown. 디자인 미리보기 전용.
+- `WEATHERHOOD_SHOW_WEEKLY=1`: 주간 목록으로 시작한다.
+- `WEATHERHOOD_DEVELOPER_SETTINGS=1`: 개발자 설정 열기.
+
+## 미연동
+
+캐릭터와 배경은 한 장의 정지 이미지다. 자동 의상·우산·마스크·옷자락, Apple 로그인·개인 저장, 선택 날짜 상세 API는 미연동이다. 마이페이지의 닉네임은 로컬 미리보기다. 태양 판정과 지역 검색 연결이 계정 기능 완료를 뜻하지 않는다. API의 미세먼지는 모델에 보존하지만 자동 마스크·연무로 바꾸지 않는다.
+
+## 검증
 
 ```sh
 xcodebuild -quiet -project Weatherhood.xcodeproj -scheme Weatherhood \
   -configuration Debug -destination 'generic/platform=iOS Simulator' \
   -derivedDataPath /tmp/weatherhood-derived-data CODE_SIGNING_ALLOWED=NO build
 
-xcrun swiftc Weatherhood/MainWeatherState.swift Tests/MainWeatherStateChecks.swift \
-  -o /tmp/weatherhood-state-checks
-/tmp/weatherhood-state-checks
+xcrun swiftc -swift-version 6 Weatherhood/WeatherAPI.swift Weatherhood/LiveWeatherStore.swift \
+  Tests/WeatherAPIChecks.swift -o /tmp/weatherhood-api-checks
+/tmp/weatherhood-api-checks
+# 선택: 공개 개발 서버에서 단일 지역 확인
+/tmp/weatherhood-api-checks --live
 
-xcrun swiftc Weatherhood/MainWeatherState.swift Weatherhood/WeatherDeveloperSettings.swift \
-  Weatherhood/WeatherEffectConfiguration.swift Tests/WeatherEffectMappingChecks.swift \
-  -o /tmp/weatherhood-effect-checks
+xcrun swiftc -swift-version 6 Weatherhood/WeatherAPI.swift Weatherhood/MainWeatherState.swift \
+  Weatherhood/WeatherDeveloperSettings.swift Weatherhood/WeatherEffectConfiguration.swift \
+  Tests/WeatherEffectMappingChecks.swift -o /tmp/weatherhood-effect-checks
 /tmp/weatherhood-effect-checks
 ```
 
 ## 참고 및 검증
 
-2026-11-15 작업 범위는 주간 전환·날씨 효과·개발자 도구와 추정 효과 제거다. 상태 검사와 효과 매핑 검사에서 강수 분류·범위·집계 기간·경계값·누락·수동 비교·제외 효과를 다룬다. 빌드와 제한된 시뮬레이터 실행 확인은 전체 제스처·시각 조합·실기기 성능·실제 API 연동의 검증을 대신하지 않는다. 시각적인 최종 확인은 사용자에게 남겨둔다.
+2026-11-29: Debug·Release 시뮬레이터 빌드, API·태양 경계·날짜/지역 격리·null·503 대기·강수 매핑 검사 통과. 실제 개발 서버의 명동 표본에서 24개 시간 슬롯·주간 5일·일출 07:26·일몰 17:15를 확인했다. 이는 해당 날짜 단일 지역 검증이며 전국 자료 확보·실기기 성능·Apple 인증 검증을 대신하지 않는다. API 연결 전의 2026-11-15 샘플 검증은 Git 이력에 남아 있다.
 
-검증 결과: Debug·Release 시뮬레이터 빌드 및 위 두 Swift 검사 통과. Debug 앱을 부팅된 시뮬레이터에 설치하고 실행 성공을 확인했다. 전체 제스처·날씨 조합의 시각 검증은 미실시다.
+상단 지역명 배치, 날씨 상태의 텍스트 표시, 일출·일몰 카드 제거를 시뮬레이터에서 확인했다. 개발자 버튼은 실제 드래그 이동 후 탭하여 설정 팝오버가 열리는 것을 확인했다. 현재 위치 코드는 통합 빌드에 포함되지만 GPS 권한·실기기 전 과정은 이번 검증에서 확인하지 않았다.

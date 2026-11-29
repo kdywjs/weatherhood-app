@@ -3,7 +3,7 @@ import SwiftUI
 struct ContentView: View {
     @State private var showsProfile = false
     @State private var weather = MainWeatherState()
-    @State private var profileWeather: (scene: WeatherScene, temperature: Int, preview: Bool)?
+    @State private var profileWeather: (scene: WeatherScene, temperature: Int?, preview: Bool, asset: String)?
 
     var body: some View {
         NavigationStack {
@@ -12,8 +12,9 @@ struct ContentView: View {
             .navigationDestination(isPresented: $showsProfile) {
                     ProfileView(
                         scene: profileWeather?.scene ?? WeatherScene.forecast(weather.selectedForecast.condition, minute: weather.minute),
-                        temperature: profileWeather?.temperature ?? weather.selectedForecast.temperature,
-                        weatherCaption: profileWeather?.preview == true ? "디자인 미리보기" : "\(weather.dateTimeLabel) · 샘플 예보"
+                        temperature: profileWeather?.temperature,
+                        backgroundAsset: profileWeather?.asset ?? "WeatherOvercast",
+                        weatherCaption: profileWeather?.preview == true ? "디자인 미리보기" : "선택한 지역 · 선택 시각의 날씨"
                     )
             }
         }
@@ -28,9 +29,9 @@ struct ContentView: View {
         #endif
     }
 
-    private func openProfile(scene: WeatherScene, temperature: Int, preview: Bool) {
+    private func openProfile(scene: WeatherScene, temperature: Int?, preview: Bool, asset: String) {
         weather.pause()
-        profileWeather = (scene, temperature, preview)
+        profileWeather = (scene, temperature, preview, asset)
         showsProfile = true
     }
 }
@@ -47,7 +48,8 @@ private enum ProfilePalette {
 /// Local visual prototype; account and weather services are not connected.
 private struct ProfileView: View {
     let scene: WeatherScene
-    let temperature: Int
+    let temperature: Int?
+    let backgroundAsset: String
     let weatherCaption: String
     @AppStorage("profile.nickname") private var nickname = "원종서"
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -69,7 +71,7 @@ private struct ProfileView: View {
                     VStack(alignment: .leading, spacing: 32) {
                         section("내 날씨") {
                             row("관심 지역 관리", icon: "star") { inform("관심 지역 관리는 준비 중이에요.") }
-                            row("기본 지역", icon: "mappin.and.ellipse", value: "서울 중구") { inform("현재는 서울 중구의 샘플 예보를 사용해요. 지역 선택은 준비 중이에요.") }
+                            row("기본 지역", icon: "mappin.and.ellipse", value: "미설정") { inform("기본 지역 저장은 아직 연결하지 않았어요. 메인 상단에서 조회할 지역을 선택할 수 있어요.") }
                         }
                         section("내 설정") {
                             row("알림 설정", icon: "bell") { inform("알림 설정은 준비 중이에요. 현재 알림은 발송되지 않아요.") }
@@ -141,11 +143,11 @@ private struct ProfileView: View {
 
     private var weatherCover: some View {
         GeometryReader { geometry in
-            Image(scene.asset)
+            Image(backgroundAsset)
                 .resizable().scaledToFill()
                 .frame(width: geometry.size.width, height: geometry.size.height, alignment: .top)
                 .clipped()
-                .accessibilityLabel("서울 중구, \(scene.title), \(temperature)도. \(weatherCaption)")
+                .accessibilityLabel("\(scene.title), \(WeatherClock.temperature(temperature.map(Double.init))). \(weatherCaption)")
         }
         .frame(height: 210)
         .accessibilityElement(children: .combine)

@@ -1,0 +1,184 @@
+import Foundation
+
+// Shared contracts: weatherhood-specs/contracts/{today-weather,weekly-weather,region}-api.md.
+struct WeatherRegion: Codable, Identifiable, Equatable, Sendable {
+    let id: String
+    let name: String
+    var shortName: String? = nil
+    var displayAddress: String? = nil
+}
+struct RegionResults: Decodable, Sendable {
+    let items: [WeatherRegion]
+    let page: Int
+    let hasNext: Bool
+}
+struct WeatherEnvelope<T: Decodable & Sendable>: Decodable, Sendable {
+    let data: T?
+    let error: WeatherAPIError?
+}
+struct WeatherAPIError: Decodable, Error, LocalizedError, Sendable {
+    let code: String
+    let message: String
+    let retryAfterSeconds: Int?
+    var errorDescription: String? { message }
+}
+struct WeatherAirQuality: Decodable, Sendable {
+    struct Particle: Decodable, Sendable {
+        let concentration: Double?
+        let grade: String?
+        let periodStart: String
+        let periodEnd: String
+    }
+    let pm10: Particle?
+    let pm25: Particle?
+}
+struct WeatherAmount: Decodable, Sendable {
+    let kind: String
+    let value: Double?
+    let lowerBound: Double?
+    let upperBound: Double?
+    let lowerInclusive: Bool?
+    let upperInclusive: Bool?
+    let unit: String
+    let periodStart: String
+    let periodEnd: String
+}
+struct WeatherHour: Decodable, Sendable {
+    let temperatureC: Double?
+    let sky: String?
+    let precipitationType: String?
+    let precipitationAmount: WeatherAmount?
+    let windSpeedMps: Double?
+    let humidityPercent: Double?
+    let precipitationProbabilityPercent: Double?
+    let airQuality: WeatherAirQuality?
+}
+struct TodayWeather: Decodable, Sendable {
+    struct Current: Decodable, Sendable {
+        let temperatureC: Double?
+        let airQuality: WeatherAirQuality?
+    }
+    struct Daily: Decodable, Sendable {
+        let temperatureMinC: Double?
+        let temperatureMaxC: Double?
+        let sunriseAt: String?
+        let sunsetAt: String?
+    }
+    let region: WeatherRegion
+    let date: String
+    let timezone: String
+    let current: Current
+    let daily: Daily
+    let hourly: [String: WeatherHour?]
+
+    func hour(at minute: Int) -> WeatherHour? {
+        guard (0..<1440).contains(minute) else { return nil }
+        return hourly[String(format: "%02d:00", minute / 60)] ?? nil
+    }
+    func solarPhase(regionID: String, selectedDate: String, minute: Int) -> SolarPhase {
+        guard region.id == regionID, date == selectedDate, timezone == "Asia/Seoul",
+              (0..<1440).contains(minute),
+              let start = WeatherClock.day(date),
+              let sunrise = WeatherClock.instant(daily.sunriseAt),
+              let sunset = WeatherClock.instant(daily.sunsetAt),
+              WeatherClock.dateKey(sunrise) == date, WeatherClock.dateKey(sunset) == date,
+              sunrise < sunset else { return .unknown }
+        let selected = start.addingTimeInterval(Double(minute * 60))
+        return selected >= sunrise && selected < sunset ? .day : .night
+    }
+}
+struct WeeklyWeather: Decodable, Sendable {
+    struct HalfDay: Decodable, Sendable {
+        let forecastAt: String
+        let sky: String?
+        let precipitationType: String?
+    }
+    struct Day: Decodable, Identifiable, Sendable {
+        let date: String
+        let temperatureMinC: Double?
+        let temperatureMaxC: Double?
+        let morning: HalfDay?
+        let afternoon: HalfDay?
+        var id: String { date }
+    }
+    let region: WeatherRegion
+    let timezone: String
+    let daily: [Day]
+}
+enum SolarPhase: String, CaseIterable, Identifiable, Sendable {
+    case unknown, day, night
+    var id: String { rawValue }
+    var title: String {
+        switch self { case .unknown: "낮·밤 정보 없음"; case .day: "낮"; case .night: "밤" }
+    }
+}
+enum WeatherClock {
+    static var calendar: Calendar {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "Asia/Seoul")!
+        return calendar
+    }
+    static func dateKey(_ date: Date = Date()) -> String {
+        let parts = calendar.dateComponents([.year, .month, .day], from: date)
+        return String(format: "%04d-%02d-%02d", parts.year!, parts.month!, parts.day!)
+    }
+    static func minute(_ date: Date = Date()) -> Int {
+        calendar.component(.hour, from: date) * 60 + calendar.component(.minute, from: date)
+    }
+    static func day(_ key: String) -> Date? {
+        let parts = key.split(separator: "-").compactMap { Int($0) }
+        guard parts.count == 3,
+              let date = calendar.date(from: DateComponents(year: parts[0], month: parts[1], day: parts[2])),
+              dateKey(date) == key else { return nil }
+        return date
+    }
+    static func instant(_ text: String?) -> Date? {
+        guard let text else { return nil }
+        let formatter = ISO8601DateFormatter()
+        if let date = formatter.date(from: text) { return date }
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return formatter.date(from: text)
+    }
+    static func timeLabel(_ text: String?) -> String {
+        guard let date = instant(text) else { return "—" }
+        let value = minute(date)
+        return String(format: "%02d:%02d", value / 60, value % 60)
+    }
+    static func temperature(_ value: Double?) -> String {
+        guard let value, value.isFinite else { return "—°" }
+        return value.formatted(.number.precision(.fractionLength(0...1))) + "°"
+    }
+}
+struct WeatherAPI: Sendable {
+    let baseURL: URL
+    let session: URLSession
+    init(baseURL: URL = URL(string: "https://weatherhood-dev-api.ansandy.co.kr")!, session: URLSession = .shared) {
+        self.baseURL = baseURL
+        self.session = session
+    }
+    func get<T: Decodable & Sendable>(_ path: String, query: [URLQueryItem] = []) async throws -> T {
+        var components = URLComponents(url: baseURL.appendingPathComponent("api/v1/" + path), resolvingAgainstBaseURL: false)!
+        components.queryItems = query.isEmpty ? nil : query
+        guard let url = components.url else { throw URLError(.badURL) }
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 20)
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        let (data, response) = try await session.data(for: request)
+        try Task.checkCancellation()
+        guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
+        let envelope = try? JSONDecoder().decode(WeatherEnvelope<T>.self, from: data)
+        if let error = envelope?.error { throw error }
+        guard (200..<300).contains(http.statusCode), let payload = envelope?.data else {
+            throw WeatherAPIError(code: "INVALID_RESPONSE", message: "서버 응답을 확인할 수 없어요. 잠시 후 다시 시도해 주세요.", retryAfterSeconds: nil)
+        }
+        return payload
+    }
+    func regions(_ query: String, page: Int = 0) async throws -> RegionResults {
+        try await get("regions", query: [.init(name: "query", value: query), .init(name: "page", value: String(page))])
+    }
+    func today(_ regionID: String) async throws -> TodayWeather {
+        try await get("weather/today", query: [.init(name: "regionId", value: regionID)])
+    }
+    func weekly(_ regionID: String) async throws -> WeeklyWeather {
+        try await get("weather/weekly", query: [.init(name: "regionId", value: regionID)])
+    }
+}

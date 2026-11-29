@@ -42,6 +42,8 @@ private final class RainParticleScene: SKScene {
     private let groundSpray = SKEmitterNode()
     private let foregroundRain = SKNode()
     private let snow = SKEmitterNode()
+    private let distantSnow = SKEmitterNode()
+    private let foregroundSnow = SKEmitterNode()
     private let windDust = SKEmitterNode()
     private let atmosphere = SKNode()
     private var effects: WeatherEffectConfiguration?
@@ -99,10 +101,10 @@ private final class RainParticleScene: SKScene {
             ring.stroke()
         })
         ripples.particleLifetime = 0.65
-        ripples.particleScale = 0.2
-        ripples.particleScaleSpeed = 1.0
-        ripples.particleAlpha = 0.25
-        ripples.particleAlphaSpeed = -0.38
+        ripples.particleScale = 0.30
+        ripples.particleScaleSpeed = 1.25
+        ripples.particleAlpha = 0.38
+        ripples.particleAlphaSpeed = -0.58
         addChild(ripples)
         groundSpray.particleTexture = SKTexture(image: UIGraphicsImageRenderer(size: CGSize(width: 4, height: 4)).image { _ in
             UIColor.white.setFill()
@@ -124,17 +126,24 @@ private final class RainParticleScene: SKScene {
             UIColor.white.withAlphaComponent(0.8).setFill()
             UIBezierPath(ovalIn: CGRect(x: 3, y: 3, width: 6, height: 6)).fill()
         })
-        snow.particleTexture = flake
-        snow.particleAlpha = 0.7
-        snow.particleAlphaRange = 0.35
-        snow.particleScale = 0.45
-        snow.particleScaleRange = 0.6
-        snow.particleRotationRange = .pi
-        snow.particleAction = .repeatForever(.sequence([
-            .moveBy(x: 12, y: 0, duration: 1.2), .moveBy(x: -12, y: 0, duration: 1.2)
-        ]))
-        snow.zPosition = 1
-        addChild(snow)
+        for (emitter, scale, alpha, depth) in [
+            (distantSnow, CGFloat(0.22), CGFloat(0.35), CGFloat(0)),
+            (snow, CGFloat(0.48), CGFloat(0.72), CGFloat(1)),
+            (foregroundSnow, CGFloat(0.90), CGFloat(0.82), CGFloat(3))
+        ] {
+            emitter.particleTexture = flake
+            emitter.particleAlpha = alpha
+            emitter.particleAlphaRange = 0.18
+            emitter.particleScale = scale
+            emitter.particleScaleRange = scale * 0.65
+            emitter.particleRotationRange = .pi
+            emitter.particleAction = .repeatForever(.sequence([
+                .moveBy(x: 7 + scale * 10, y: 0, duration: 1.8),
+                .moveBy(x: -7 - scale * 10, y: 0, duration: 1.8)
+            ]))
+            emitter.zPosition = depth
+            addChild(emitter)
+        }
         windDust.particleTexture = streak
         windDust.particleScale = 0.16
         windDust.particleScaleRange = 0.12
@@ -244,14 +253,20 @@ private final class RainParticleScene: SKScene {
         groundSpray.particlePositionRange = ripples.particlePositionRange
         groundSpray.particleBirthRate = 24 * rainLevel.density * rainFactor * min(2, size.width / 390)
         if rainFactor == 0 { ripples.resetSimulation(); groundSpray.resetSimulation() }
-        snow.position = CGPoint(x: size.width / 2 + size.height * windLevel.angle / 2, y: size.height + 15)
-        snow.particlePositionRange = CGVector(dx: size.width + size.height * windLevel.angle, dy: 25)
-        snow.emissionAngle = -.pi / 2 - windLevel.angle
-        snow.particleSpeed = 55 + windLevel.angle * 100
-        snow.particleSpeedRange = 25
-        snow.particleLifetime = min(22, (size.height + 50) / max(25, snow.particleSpeed - 13))
-        snow.particleBirthRate = (effects?.snowRate ?? 0) * min(2, size.width / 390)
-        snow.resetSimulation()
+        for (emitter, speed, fraction) in [
+            (distantSnow, CGFloat(48), CGFloat(0.45)),
+            (snow, CGFloat(85), CGFloat(0.40)),
+            (foregroundSnow, CGFloat(135), CGFloat(0.15))
+        ] {
+            emitter.position = CGPoint(x: size.width / 2 + size.height * windLevel.angle / 2, y: size.height + 15)
+            emitter.particlePositionRange = CGVector(dx: size.width + size.height * windLevel.angle + 40, dy: 25)
+            emitter.emissionAngle = -.pi / 2 - windLevel.angle
+            emitter.particleSpeed = speed + windLevel.angle * 70
+            emitter.particleSpeedRange = speed * 0.2
+            emitter.particleLifetime = min(28, (size.height + 65) / max(20, (emitter.particleSpeed - speed * 0.1) * cos(windLevel.angle)))
+            emitter.particleBirthRate = (effects?.snowRate ?? 0) * fraction * min(2, size.width / 390)
+            emitter.resetSimulation()
+        }
         windDust.position = CGPoint(x: size.width + 20, y: size.height * 0.45)
         windDust.particlePositionRange = CGVector(dx: 0, dy: size.height * 0.7)
         windDust.emissionAngle = .pi + 0.10
@@ -267,9 +282,9 @@ private final class RainParticleScene: SKScene {
         let cloudCount = effect.sky == .overcast ? 5 : effect.sky == .partlyCloudy ? 3 : 0
         for index in 0..<cloudCount {
             let node = SKSpriteNode(texture: texture)
-            node.color = effect.sky == .overcast ? .gray : .white
+            node.color = effect.solarPhase == .night ? UIColor(red: 0.20, green: 0.29, blue: 0.44, alpha: 1) : (effect.sky == .overcast ? .gray : .white)
             node.colorBlendFactor = 0.65
-            node.alpha = effect.sky == .overcast ? 0.65 : 0.45
+            node.alpha = effect.solarPhase == .night ? 0.16 : (effect.sky == .overcast ? 0.14 : 0.12)
             node.size = CGSize(width: size.width * 1.15, height: size.height * 0.22)
             let y = size.height * (0.73 + CGFloat(index % 3) * 0.09)
             let startX = size.width * CGFloat(index) / CGFloat(max(1, cloudCount))
@@ -283,14 +298,14 @@ private final class RainParticleScene: SKScene {
             ]))
             atmosphere.addChild(node)
         }
-        if effect.sky == .sunny {
+        if effect.sky == .sunny && effect.solarPhase == .day {
             let glow = SKSpriteNode(texture: texture)
             glow.position = CGPoint(x: size.width * 0.78, y: size.height * 0.88)
             glow.size = CGSize(width: size.width * 0.8, height: size.width * 0.8)
             glow.color = .systemYellow
             glow.colorBlendFactor = 0.7
-            glow.alpha = 0.28
-            glow.run(.repeatForever(.sequence([.fadeAlpha(to: 0.15, duration: 3), .fadeAlpha(to: 0.28, duration: 3)])))
+            glow.alpha = 0.14
+            glow.run(.repeatForever(.sequence([.fadeAlpha(to: 0.08, duration: 4), .fadeAlpha(to: 0.14, duration: 4)])))
             atmosphere.addChild(glow)
         }
     }

@@ -63,8 +63,14 @@ enum SkyPreviewLevel: String, CaseIterable, Identifiable {
     case overcast = "흐림"
     case unknown = "정보 없음"
     var id: String { rawValue }
-    var asset: String { self == .sunny ? WeatherScene.sunny.asset : WeatherScene.cloudy.asset }
-    var shade: Double { self == .overcast ? 0.16 : 0 }
+    var asset: String {
+        switch self {
+        case .sunny: WeatherScene.sunny.asset
+        case .partlyCloudy: "WeatherPartlyCloudy"
+        case .overcast, .unknown: "WeatherOvercast"
+        }
+    }
+    var shade: Double { 0 }
 }
 
 #if DEBUG
@@ -81,7 +87,7 @@ struct WeatherDeveloperSettings: View {
             Form {
                 Section {
                     Toggle("미리보기 적용", isOn: $enabled)
-                    Text("표현 기준은 하늘·강수 형태·강수량·풍속·기온·대기질 등급과 일출·일몰 7가지입니다. 배경은 앞의 4가지를 사용합니다. 기온별 의상과 등급별 마스크는 기준·자산 확정 후 연결합니다. 일출·일몰과 실제 API는 아직 연결하지 않았습니다.")
+                    Text("표현 기준은 하늘·강수 형태·강수량·풍속·기온·대기질 등급과 일출·일몰 7가지입니다. 배경은 앞의 4가지를 사용합니다. 기온별 의상과 등급별 마스크는 기준·자산 확정 후 연결합니다. 메인은 실제 API의 일출·일몰을 사용합니다. 이 화면의 값과 개발자 메뉴의 디자인 조명은 미리보기 전용입니다.")
                 }
                 Section("선택 시간 · Asia/Seoul") {
                     Picker("시간", selection: $values.hour) {
@@ -149,7 +155,7 @@ struct WeatherDeveloperSettings: View {
                     Picker("바람 연출 강도", selection: $wind) {
                         ForEach(WindPreviewLevel.allCases) { Text($0.rawValue).tag($0) }
                     }
-                    Text("기본은 입력한 강수량·풍속을 사용합니다. 수동 비교를 켜면 단계로 덮어씁니다. 강수량은 1시간 집계만 강도로 변환하며 범위가 여러 단계를 걸치면 약한 기본 효과를 사용합니다. 눈의 양은 강수량 mm로 추정하지 않습니다. 습도·대기질·기온·시각으로 안개·연무·배경 색감·낮밤을 만들지 않습니다.")
+                    Text("기본은 입력한 강수량·풍속을 사용합니다. 수동 비교를 켜면 단계로 덮어씁니다. 강수량은 1시간 집계만 강도로 변환하며 범위가 여러 단계를 걸치면 약한 기본 효과를 사용합니다. 눈의 양은 강수량 mm로 추정하지 않습니다. 습도·대기질·기온으로 안개·연무·배경 색감을 만들지 않습니다. 실제 낮밤은 일출·일몰로 판정합니다.")
                 }
                 Section {
                     Button("테스트값 초기화") {
