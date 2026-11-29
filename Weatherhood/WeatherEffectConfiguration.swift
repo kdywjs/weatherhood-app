@@ -20,6 +20,13 @@ struct WeatherEffectConfiguration: Equatable {
         return sky.asset
     }
 
+    func artwork(for lighting: SkyLighting) -> String {
+        var visual = self
+        visual.solarPhase = lighting == .night ? .night : .day
+        if visual.rainFactor > 0 { return lighting == .night ? "WeatherNightWet" : "WeatherWet" }
+        return visual.backgroundAsset
+    }
+
     var rainFactor: CGFloat {
         switch precipitation {
         case "rain": 1

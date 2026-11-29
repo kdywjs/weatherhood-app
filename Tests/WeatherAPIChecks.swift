@@ -35,6 +35,14 @@ struct WeatherAPIChecks {
     @MainActor static func main() async throws {
         let today = try decode(fixture())
         func phase(_ minute: Int) -> SolarPhase { today.solarPhase(regionID: "A", selectedDate: "2026-11-29", minute: minute) }
+        let boundaries: [(Int, SkyLighting)] = [
+            (0, .night), (414, .night), (415, .morning), (504, .morning),
+            (505, .daylight), (974, .daylight), (975, .sunset), (1064, .sunset),
+            (1065, .night), (1439, .night)
+        ]
+        for (minute, expected) in boundaries {
+            precondition(today.solarConditions(regionID: "A", selectedDate: today.date, minute: minute).lighting == expected)
+        }
         precondition(phase(0) == .night && phase(444) == .night)
         precondition(phase(445) == .day && phase(1034) == .day)
         precondition(phase(1035) == .night && phase(1439) == .night)
