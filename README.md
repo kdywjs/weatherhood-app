@@ -36,7 +36,7 @@ Swift 6·SwiftUI·SpriteKit 기반 iOS 17+ 앱이다. 외부 패키지는 사용
 
 배경은 UrbanSunny를 기준으로 만든 `WeatherPartlyCloudy`, `WeatherOvercast`, `WeatherWet`와 `WeatherNightClear`, `WeatherNightPartlyCloudy`, `WeatherNightOvercast`, `WeatherNightWet`를 사용한다. 구름 레이어는 하늘 영역에서 은은하게 움직인다. 비·눈·튀김은 이미지에 그리지 않고 SpriteKit으로 표시한다. 기존 원화는 보존한다. 밤에는 햇빛 연출을 끄고 달·별을 자동 추가하지 않는다.
 
-실제 낮·밤은 유효한 같은 지역·날짜의 일출 이상~일몰 미만을 낮으로, 나머지를 밤으로 판정한다. 한쪽 누락·파싱 실패·날짜 불일치·역순이면 미정이다. 박명·고정 06~18시 판정은 없다.
+실제 낮·밤은 유효한 같은 지역·날짜의 일출 이상~일몰 미만을 낮으로, 나머지를 밤으로 판정한다. 한쪽 누락·파싱 실패·날짜 불일치·역순이면 미정이다. 홈과 주간의 배경 조명 단계는 [날씨 표현 요구사항](../weatherhood-specs/specs/weather-presentation/requirements.md)을 따른다.
 
 Debug 실행 옵션:
 

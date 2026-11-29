@@ -33,12 +33,14 @@ struct MainWeatherView: View {
     #endif
     @ScaledMetric(relativeTo: .largeTitle) private var temperatureSize = 88
     private let clock = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
-    private var solarPhase: SolarPhase {
-        if effectPreview { return previewSolarPhase }
+    private var sun: SolarConditions {
+        if effectPreview {
+            return SolarConditions(phase: previewSolarPhase, lighting: previewSolarPhase == .night ? .night : .daylight)
+        }
         guard let region = live.region else { return .unknown }
-        return live.today?.solarPhase(regionID: region.id, selectedDate: live.date, minute: state.minute) ?? .unknown
+        return live.today?.solarConditions(regionID: region.id, selectedDate: live.date, minute: state.minute) ?? .unknown
     }
-    private var isNight: Bool { solarPhase == .night }
+    private var isNight: Bool { sun.lighting == .night }
     private var selectedHour: WeatherHour? { live.today?.hour(at: state.minute) }
     private var scene: WeatherScene {
         if let previewScene { return previewScene }
@@ -66,17 +68,16 @@ struct MainWeatherView: View {
         var effects = effectPreview
             ? developerValues.effectConfiguration(sky: previewSky, rain: previewRain, wind: previewWind)
             : (selectedHour?.effects ?? WeatherEffectConfiguration())
-        effects.solarPhase = solarPhase
+        effects.solarPhase = sun.phase
         return effects
     }
-    private var backgroundAsset: String { displayedEffects.backgroundAsset }
+    private var backgroundAsset: String { displayedEffects.artwork(for: sun.lighting) }
     private var weeklyPresentation: WeeklyPresentation {
         WeeklyPresentation(day: live.weekly?.daily.first { $0.date == live.date },
                            fallback: live.today?.hour(at: WeatherClock.minute()).map {
                                WeatherEffectConfiguration(skyCode: $0.sky, precipitationType: $0.precipitationType)
                            })
     }
-    private var backgroundShade: Double { 0 }
     // The thumb and forecast share a normalized position, regardless of screen width.
     private var weeklyProgress: CGFloat {
         min(1, max(0, (showsWeekly ? 1 : 0) + switcherDrag))
@@ -92,7 +93,7 @@ struct MainWeatherView: View {
                         sceneContent(height: temperatureSize * 1.5 + 120)
                             .opacity(1 - weeklyProgress)
                         Image(backgroundAsset).resizable().scaledToFit()
-                            .overlay(Color.black.opacity(backgroundShade))
+                            .overlay { SkyLightWash(lighting: sun.lighting, effects: displayedEffects) }
                             .accessibilityLabel("도시의 \(scene.title) 풍경과 보라색 오리너구리")
                             .padding(.vertical, 16)
                             .opacity(1 - weeklyProgress)
@@ -113,7 +114,7 @@ struct MainWeatherView: View {
             .allowsHitTesting(!showsWeekly)
             .accessibilityHidden(showsWeekly)
             .overlay(alignment: .top) {
-                WeatherInfoView(live: live, presentation: weeklyPresentation,
+                WeatherInfoView(live: live, presentation: weeklyPresentation, headerInk: ink, isPresented: showsWeekly,
                                 chooseRegion: { showsRegionSearch = true }, close: closeWeekly)
                     .offset(x: geometry.size.width * (1 - weeklyProgress))
                     .allowsHitTesting(showsWeekly && switcherDrag == 0)
@@ -176,9 +177,9 @@ struct MainWeatherView: View {
                 Image(backgroundAsset)
                     .resizable()
                     .scaledToFill()
+                    .overlay { SkyLightWash(lighting: sun.lighting, effects: displayedEffects) }
                     .frame(width: backgroundGeometry.size.width, height: backgroundGeometry.size.height)
                     .clipped()
-                    .overlay(Color.black.opacity(backgroundShade))
                     .overlay {
                         if !reduceMotion && weeklyProgress < 1 {
                             RainBackground(active: scenePhase == .active,
@@ -195,11 +196,11 @@ struct MainWeatherView: View {
                     let size = backgroundGeometry.size
                     let scale = max(size.width / 300, size.height / 652)
                     let effects = weeklyPresentation.effects
-                    let asset = effects.precipitation == "rain" || effects.precipitation == "rain_snow"
-                        ? "WeatherWet" : effects.backgroundAsset
+                    let asset = effects.artwork(for: sun.lighting)
                     Image(asset)
                         .resizable()
                         .frame(width: 852 * scale, height: 1846 * scale)
+                        .overlay { SkyLightWash(lighting: sun.lighting, effects: effects) }
                         .offset(x: -548 * scale, y: 0)
                         .frame(width: size.width, height: size.height, alignment: .topLeading)
                         .clipped()
@@ -217,7 +218,7 @@ struct MainWeatherView: View {
             .ignoresSafeArea()
         }
         .foregroundStyle(ink)
-        .preferredColorScheme(!showsWeekly && isNight ? .dark : .light)
+        .preferredColorScheme(isNight ? .dark : .light)
         .alert(item: $notice) { item in
             Alert(title: Text(item.title), message: Text(item.message), dismissButton: .default(Text("확인")))
         }
@@ -724,5 +725,32 @@ private struct CharacterTemperature: View {
                 }.allowsHitTesting(false).accessibilityHidden(true)
             }
             .shadow(color: violet.opacity(0.22), radius: 2, x: 0, y: 3)
+    }
+}
+
+
+/// Gradient stops are in home artwork coordinates, before the weekly sky is cropped.
+private struct SkyLightWash: View {
+    let lighting: SkyLighting
+    let effects: WeatherEffectConfiguration
+
+    var body: some View {
+        let muted = effects.sky == .overcast || effects.rainFactor > 0 || effects.snowRate > 0
+        switch lighting {
+        case .morning:
+            LinearGradient(stops: [
+                .init(color: Color.indigo.opacity(0.18), location: 0),
+                .init(color: Color(red: 1, green: 0.82, blue: 0.51).opacity(muted ? 0.16 : 0.42), location: 0.27),
+                .init(color: Color.orange.opacity(0.06), location: 1)
+            ], startPoint: .top, endPoint: .bottom)
+        case .sunset:
+            LinearGradient(stops: [
+                .init(color: Color(red: 0.13, green: 0.15, blue: 0.38).opacity(0.48), location: 0),
+                .init(color: Color(red: 1, green: 0.50, blue: 0.32).opacity(muted ? 0.22 : 0.58), location: 0.29),
+                .init(color: Color.indigo.opacity(0.19), location: 1)
+            ], startPoint: .top, endPoint: .bottom)
+        case .daylight, .night:
+            Color.clear
+        }
     }
 }

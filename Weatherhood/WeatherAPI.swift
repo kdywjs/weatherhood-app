@@ -53,6 +53,14 @@ struct WeatherHour: Decodable, Sendable {
     let precipitationProbabilityPercent: Double?
     let airQuality: WeatherAirQuality?
 }
+enum SkyLighting { case morning, daylight, sunset, night }
+
+struct SolarConditions {
+    let phase: SolarPhase
+    let lighting: SkyLighting
+    static let unknown = SolarConditions(phase: .unknown, lighting: .daylight)
+}
+
 struct TodayWeather: Decodable, Sendable {
     struct Current: Decodable, Sendable {
         let temperatureC: Double?
@@ -76,6 +84,10 @@ struct TodayWeather: Decodable, Sendable {
         return hourly[String(format: "%02d:00", minute / 60)] ?? nil
     }
     func solarPhase(regionID: String, selectedDate: String, minute: Int) -> SolarPhase {
+        solarConditions(regionID: regionID, selectedDate: selectedDate, minute: minute).phase
+    }
+
+    func solarConditions(regionID: String, selectedDate: String, minute: Int) -> SolarConditions {
         guard region.id == regionID, date == selectedDate, timezone == "Asia/Seoul",
               (0..<1440).contains(minute),
               let start = WeatherClock.day(date),
@@ -84,7 +96,18 @@ struct TodayWeather: Decodable, Sendable {
               WeatherClock.dateKey(sunrise) == date, WeatherClock.dateKey(sunset) == date,
               sunrise < sunset else { return .unknown }
         let selected = start.addingTimeInterval(Double(minute * 60))
-        return selected >= sunrise && selected < sunset ? .day : .night
+        let phase: SolarPhase = selected >= sunrise && selected < sunset ? .day : .night
+        let lighting: SkyLighting
+        if selected < sunrise.addingTimeInterval(-1800) || selected >= sunset.addingTimeInterval(1800) {
+            lighting = .night
+        } else if selected < sunrise.addingTimeInterval(3600) {
+            lighting = .morning
+        } else if selected >= sunset.addingTimeInterval(-3600) {
+            lighting = .sunset
+        } else {
+            lighting = .daylight
+        }
+        return SolarConditions(phase: phase, lighting: lighting)
     }
 }
 struct WeeklyWeather: Decodable, Sendable {

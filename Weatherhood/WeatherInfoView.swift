@@ -3,6 +3,8 @@ import SwiftUI
 struct WeatherInfoView: View {
     @ObservedObject var live: LiveWeatherStore
     let presentation: WeeklyPresentation
+    let headerInk: Color
+    let isPresented: Bool
     let chooseRegion: () -> Void
     let close: () -> Void
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -28,6 +30,7 @@ struct WeatherInfoView: View {
                         Text(summary).font(WeatherhoodTypography.font(.headline, weight: .bold))
                     }
                 }
+                .foregroundStyle(headerInk)
                 .padding(.horizontal, 10)
                 .simultaneousGesture(returnToHome)
                 if live.region != nil {
@@ -71,29 +74,35 @@ struct WeatherInfoView: View {
     }
 
     private func hourlyStrip(_ today: TodayWeather, currentMinute: Int) -> some View {
-        let first = currentMinute / 60
-        return ScrollView(.horizontal) {
-            HStack(spacing: 2) {
-                ForEach(first..<24, id: \.self) { hour in
-                    let minute = hour * 60
-                    let entry = today.hour(at: minute)
-                    let phase = today.solarPhase(regionID: today.region.id, selectedDate: live.date,
-                                                minute: hour == first ? currentMinute : minute)
-                    let condition = WeatherEffectConfiguration(skyCode: entry?.sky,
-                                                               precipitationType: entry?.precipitationType,
-                                                               solarPhase: phase)
-                    VStack(spacing: 5) {
-                        Text(hour == first ? "지금" : "\(hour)시")
-                            .font(WeatherhoodTypography.font(.caption, weight: hour == first ? .bold : .regular))
-                        icon(condition)
-                        Text(WeatherClock.temperature(entry?.temperatureC))
-                            .font(WeatherhoodTypography.font(.callout, weight: .bold))
+        let currentHour = currentMinute / 60
+        return ScrollViewReader { proxy in
+            ScrollView(.horizontal) {
+                HStack(spacing: 2) {
+                    ForEach(0..<24, id: \.self) { hour in
+                        let minute = hour * 60
+                        let entry = today.hour(at: minute)
+                        let phase = today.solarPhase(regionID: today.region.id, selectedDate: live.date,
+                                                    minute: hour == currentHour ? currentMinute : minute)
+                        let condition = WeatherEffectConfiguration(skyCode: entry?.sky,
+                                                                   precipitationType: entry?.precipitationType,
+                                                                   solarPhase: phase)
+                        VStack(spacing: 5) {
+                            Text(hour == currentHour ? "지금" : "\(hour)시")
+                                .font(WeatherhoodTypography.font(.caption, weight: hour == currentHour ? .bold : .regular))
+                            icon(condition)
+                            Text(WeatherClock.temperature(entry?.temperatureC))
+                                .font(WeatherhoodTypography.font(.callout, weight: .bold))
+                        }
+                        .frame(width: hourWidth)
+                        .accessibilityElement(children: .combine)
+                        .id(hour)
                     }
-                    .frame(width: hourWidth)
-                    .accessibilityElement(children: .combine)
-                }
-            }.padding(.horizontal, 6)
-        }.scrollIndicators(.hidden)
+                }.padding(.horizontal, 6)
+            }.scrollIndicators(.hidden)
+            .onChange(of: isPresented, initial: true) { _, visible in
+                if visible { proxy.scrollTo(currentHour, anchor: .leading) }
+            }
+        }
     }
 
     @ViewBuilder private var weeklyCard: some View {
