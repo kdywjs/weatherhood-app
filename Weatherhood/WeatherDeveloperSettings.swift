@@ -73,7 +73,7 @@ enum SkyPreviewLevel: String, CaseIterable, Identifiable {
     var shade: Double { 0 }
 }
 
-#if DEBUG
+#if DEBUG || WEATHERHOOD_TESTING
 struct WeatherDeveloperSettings: View {
     @Binding var values: WeatherDeveloperValues
     @Binding var sky: SkyPreviewLevel

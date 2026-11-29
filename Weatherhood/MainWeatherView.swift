@@ -25,7 +25,7 @@ struct MainWeatherView: View {
     @State private var previewSky: SkyPreviewLevel = .overcast
     @State private var developerValues = WeatherDeveloperValues()
     @State private var showsDeveloperSettings = false
-    #if DEBUG
+    #if DEBUG || WEATHERHOOD_TESTING
     @State private var showsDeveloperMenu = false
     @State private var developerPosition: CGPoint?
     @State private var developerButtonSize = CGSize(width: 160, height: 44)
@@ -132,7 +132,7 @@ struct MainWeatherView: View {
                 .padding(.bottom, 8)
             }
         }
-        #if DEBUG
+        #if DEBUG || WEATHERHOOD_TESTING
         .overlay {
             GeometryReader { geometry in
                 let halfWidth = developerButtonSize.width / 2
@@ -220,7 +220,7 @@ struct MainWeatherView: View {
             didStart = true
             resetToNow()
             guard live.region == nil else { return }
-            #if DEBUG
+            #if DEBUG || WEATHERHOOD_TESTING
             if let raw = ProcessInfo.processInfo.environment["WEATHERHOOD_SELECTED_MINUTE"], let minute = Int(raw), (0..<1440).contains(minute) {
                 scrub(minute)
             }
@@ -239,7 +239,7 @@ struct MainWeatherView: View {
             else { live.refreshIfNeeded() }
         }
         .onDisappear { state.pause() }
-        #if DEBUG
+        #if DEBUG || WEATHERHOOD_TESTING
         .sheet(isPresented: $showsDeveloperSettings) {
             WeatherDeveloperSettings(values: $developerValues, sky: $previewSky,
                                      enabled: $effectPreview, rain: $previewRain, wind: $previewWind)
@@ -262,7 +262,7 @@ struct MainWeatherView: View {
         #endif
     }
 
-    #if DEBUG
+    #if DEBUG || WEATHERHOOD_TESTING
     private var developerMenuContents: some View {
         Group {
             Section("날씨 디자인 가안") {
