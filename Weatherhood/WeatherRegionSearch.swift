@@ -2,6 +2,7 @@ import SwiftUI
 
 struct WeatherRegionSearch: View {
     let api: WeatherAPI
+    var requiresSelection = false
     var onSelect: (WeatherRegion) -> Void
     @Environment(\.dismiss) private var dismiss
     @StateObject private var location = CurrentLocationLookup()
@@ -31,7 +32,7 @@ struct WeatherRegionSearch: View {
                     TextField("지역명 검색 · 예: 중구 명동", text: $query)
                         .autocorrectionDisabled()
                         .focused($searchFocused)
-                    Text("날씨를 볼 지역을 선택해 주세요.")
+                    Text(requiresSelection ? "시작하려면 현재 위치를 확인하거나 지역을 검색해 선택해 주세요. 선택한 지역은 다음 실행에도 유지돼요." : "날씨를 볼 지역을 선택해 주세요.")
                         .font(WeatherhoodTypography.font(.footnote)).foregroundStyle(.secondary)
                 }
                 if loading { ProgressView("지역 검색 중") }
@@ -60,7 +61,13 @@ struct WeatherRegionSearch: View {
             }
             .font(WeatherhoodTypography.font(.body))
             .navigationTitle("지역 선택")
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("닫기") { location.cancel(); dismiss() } } }
+            .toolbar {
+                if !requiresSelection {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("닫기") { location.cancel(); dismiss() }
+                    }
+                }
+            }
             .onChange(of: searchFocused) { _, focused in if focused { location.cancel() } }
             .onDisappear { location.cancel() }
             .task(id: search) {
@@ -71,6 +78,7 @@ struct WeatherRegionSearch: View {
                 await load(next: false)
             }
         }
+        .interactiveDismissDisabled(requiresSelection)
         .preferredColorScheme(.light)
     }
     private func load(next: Bool) async {

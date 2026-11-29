@@ -12,14 +12,33 @@ final class LiveWeatherStore: ObservableObject {
     @Published private(set) var date = WeatherClock.dateKey()
     @Published private(set) var todayRetryAt: Date?
     @Published private(set) var weeklyRetryAt: Date?
+    static let savedRegionKey = "weather.selectedRegion.v1"
+    private let defaults: UserDefaults
     let api: WeatherAPI
     private var generation = UUID()
     private var request: Task<Void, Never>?
     private var loadedAt: Date?
 
-    init(api: WeatherAPI = WeatherAPI()) { self.api = api }
+    init(api: WeatherAPI = WeatherAPI(), defaults: UserDefaults = .standard) {
+        self.api = api
+        self.defaults = defaults
+        if let data = defaults.data(forKey: Self.savedRegionKey),
+           let saved = try? JSONDecoder().decode(WeatherRegion.self, from: data),
+           Self.isValid(saved) {
+            region = saved
+        } else {
+            defaults.removeObject(forKey: Self.savedRegionKey)
+        }
+    }
+
+    private static func isValid(_ region: WeatherRegion) -> Bool {
+        !region.id.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
+        !region.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
 
     func select(_ region: WeatherRegion) {
+        guard Self.isValid(region), let data = try? JSONEncoder().encode(region) else { return }
+        defaults.set(data, forKey: Self.savedRegionKey)
         self.region = region
         todayRetryAt = nil
         weeklyRetryAt = nil
