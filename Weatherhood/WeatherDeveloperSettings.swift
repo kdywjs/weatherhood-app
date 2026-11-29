@@ -30,15 +30,7 @@ struct WeatherDeveloperValues {
         ("snow", "눈"), ("rain_snow", "비·눈"), ("drizzle", "빗방울"),
         ("drizzle_snow_flurries", "빗방울·눈날림"), ("snow_flurries", "눈날림"), ("null", "정보 없음")]
     static let precipitationOptions = [("none", "없음"), ("rain", "비"), ("snow", "눈"), ("rain_snow", "비·눈 혼합"), ("null", "정보 없음")]
-    var displayPrecipitation: String {
-        switch precipitation {
-        case "shower", "drizzle": "rain"
-        case "snow_flurries": "snow"
-        case "drizzle_snow_flurries": "rain_snow"
-        case "none", "rain", "snow", "rain_snow": precipitation
-        default: "null"
-        }
-    }
+    var displayPrecipitation: String { WeatherEffectConfiguration.normalizedPrecipitation(precipitation) }
     var precipitationTitle: String { Self.precipitationOptions.first { $0.0 == displayPrecipitation }?.1 ?? "정보 없음" }
     func display(_ key: String, unit: String, hourly: Bool = false) -> String {
         guard !(hourly && slotMissing), !missing.contains(key), let value = numbers[key] else { return "정보 없음" }

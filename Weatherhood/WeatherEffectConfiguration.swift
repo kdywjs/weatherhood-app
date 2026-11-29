@@ -180,6 +180,21 @@ extension SkyPreviewLevel {
     }
 }
 extension WeatherEffectConfiguration {
+    init(skyCode: String?, precipitationType: String?, solarPhase: SolarPhase = .unknown) {
+        self.init(sky: SkyPreviewLevel(apiValue: skyCode), solarPhase: solarPhase,
+                  precipitation: Self.normalizedPrecipitation(precipitationType))
+    }
+
+    static func normalizedPrecipitation(_ precipitation: String?) -> String {
+        switch precipitation {
+        case "rain", "shower", "drizzle": "rain"
+        case "snow", "snow_flurries": "snow"
+        case "rain_snow", "drizzle_snow_flurries": "rain_snow"
+        case "none": "none"
+        default: "null"
+        }
+    }
+
     var title: String {
         switch precipitation {
         case "rain": "비"
@@ -200,6 +215,33 @@ extension WeatherEffectConfiguration {
             case .overcast: "cloud.fill"
             case .unknown: "questionmark"
             }
+        }
+    }
+}
+
+extension WeeklyWeather.HalfDay {
+    var effects: WeatherEffectConfiguration {
+        WeatherEffectConfiguration(skyCode: sky, precipitationType: precipitationType)
+    }
+}
+
+struct WeeklyPresentation {
+    let effects: WeatherEffectConfiguration
+    let summary: String?
+
+    init(day: WeeklyWeather.Day?, fallback: WeatherEffectConfiguration?) {
+        let morning = day?.morning?.effects
+        let afternoon = day?.afternoon?.effects
+        let periods = [("오전", morning), ("오후", afternoon)].compactMap { label, value in
+            value.flatMap { $0.symbol == "questionmark" ? nil : (label, $0) }
+        }
+        let selected = periods.first { ["rain", "rain_snow", "snow"].contains($0.1.precipitation) } ?? periods.last
+        effects = selected?.1 ?? fallback ?? WeatherEffectConfiguration()
+        if let selected {
+            let qualified = periods.count == 1 || morning?.title != afternoon?.title
+            summary = "오늘 " + (qualified ? selected.0 + " " : "") + selected.1.title
+        } else {
+            summary = nil
         }
     }
 }

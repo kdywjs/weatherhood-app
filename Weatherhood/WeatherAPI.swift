@@ -89,7 +89,7 @@ struct TodayWeather: Decodable, Sendable {
 }
 struct WeeklyWeather: Decodable, Sendable {
     struct HalfDay: Decodable, Sendable {
-        let forecastAt: String
+        let forecastAt: String?
         let sky: String?
         let precipitationType: String?
     }
