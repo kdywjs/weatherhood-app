@@ -22,6 +22,12 @@ Swift 6·SwiftUI·SpriteKit 기반 iOS 17+ 앱이다. 외부 패키지는 사용
 - `WeatherEffectConfiguration.swift`, `RainBackground.swift`: 화면용 강수 분류와 SpriteKit 효과. 눈의 양은 mm로 추정하지 않는다.
 - `WeatherDeveloperSettings.swift`: 테스트 데이터와 Debug 설정 화면.
 
+## TestFlight 자동 배포
+
+`dev` push(PR 병합 포함) 시 `Deploy TestFlight`가 실행된다. 테스트 배포는 Release 최적화에 `WEATHERHOOD_TESTING` 컴파일 플래그를 추가하여 개발자 버튼과 상세 설정을 포함한다. 일반 Release 빌드는 플래그가 없으므로 개발자 UI가 제외된다. 인증서·프로비저닝·App Store Connect 키는 GitHub의 `testflight` 환경에서 사용하며 로컬 서명이 필요하지 않다. 업로드 성공 후 Apple 처리와 테스터 이용 가능 상태는 별도로 확인한다.
+
+로컬 동일 구성 검증: 기존 Release 빌드 명령에 `SWIFT_ACTIVE_COMPILATION_CONDITIONS=WEATHERHOOD_TESTING`을 추가한다.
+
 ## 디자인 미리보기
 
 개발자 모드에서 맑음·구름 많음·흐림·비·눈·비/눈 혼합을 선택한다. `디자인 조명`의 낮·밤·정보 없음은 미리보기에만 적용된다. 종료하면 실제 API 판정으로 돌아간다. 수치 패널은 `테스트 수치 표시`로 열 수 있다. 개발자 버튼은 드래그로 이동하고 탭하면 설정 팝오버가 열린다. 위치는 앱 실행 중 유지되며 접근성 동작으로 초기화할 수 있다.
