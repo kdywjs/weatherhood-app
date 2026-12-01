@@ -1,7 +1,7 @@
 import SwiftUI
 import Combine
 
-/// Approved urban illustration plates; all interface controls remain native SwiftUI.
+/// Approved planet backgrounds; weather animation remains in SpriteKit.
 struct MainWeatherView: View {
     @Binding var state: MainWeatherState
     var onProfile: (WeatherScene, Int?, Bool, String) -> Void = { _, _, _, _ in }
@@ -11,11 +11,18 @@ struct MainWeatherView: View {
     @State private var didStart = false
     @State private var previewSolarPhase: SolarPhase = .day
     @State private var showsWeekly = false
+    @State private var showsTimeline = false
+    @State private var timelineOrigin: (minute: Int, followsNow: Bool, preview: Bool, scene: WeatherScene?)?
     @GestureState(resetTransaction: Transaction(animation: .easeInOut(duration: 0.2)))
     private var switcherDrag: CGFloat = 0
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var typeSize
+    @State private var characterSpeech: String?
+    @State private var characterTapCount = 0
+    @State private var characterFrame: CGRect = .zero
+    @State private var lastCharacterSpeech: String?
+    @State private var speechID = UUID()
     @State private var notice: MainNotice?
     @State private var previewScene: WeatherScene?
     @State private var effectPreview = false
@@ -85,47 +92,35 @@ struct MainWeatherView: View {
 
     var body: some View {
         GeometryReader { geometry in
-            let height = max(560, geometry.size.height)
-            ScrollView(.vertical) {
-                VStack(spacing: 0) {
-                    header.opacity(1 - weeklyProgress)
-                    if typeSize.isAccessibilitySize {
-                        sceneContent(height: temperatureSize * 1.5 + 120)
-                            .opacity(1 - weeklyProgress)
-                        Image(backgroundAsset).resizable().scaledToFit()
-                            .overlay { SkyLightWash(lighting: sun.lighting, effects: displayedEffects) }
-                            .accessibilityLabel("도시의 \(scene.title) 풍경과 보라색 오리너구리")
-                            .padding(.vertical, 16)
-                            .opacity(1 - weeklyProgress)
-                    } else {
-                        // Header (52), timeline (92), and 12pt breathing room above the switcher.
-                        sceneContent(height: height - 156)
-                            .opacity(1 - weeklyProgress)
+            let height = max(0, geometry.size.height)
+            Group {
+                if typeSize.isAccessibilitySize {
+                    ScrollView(.vertical) {
+                        mainPanel(height: height)
+                            .frame(width: geometry.size.width)
                     }
-                    timeline
-                        .opacity(1 - weeklyProgress)
+                    .scrollIndicators(.hidden)
+                    .scrollBounceBehavior(.basedOnSize)
+                    .scrollDisabled(showsWeekly)
+                } else {
+                    mainPanel(height: height)
                 }
-                .frame(minHeight: height, alignment: .top)
-                .padding(.horizontal, 24)
-                .contentShape(Rectangle())
             }
-            .scrollIndicators(.hidden)
-            .scrollDisabled(showsWeekly)
+            .frame(width: geometry.size.width, height: height, alignment: .top)
             .allowsHitTesting(!showsWeekly)
             .accessibilityHidden(showsWeekly)
             .overlay(alignment: .top) {
                 WeatherInfoView(live: live, presentation: weeklyPresentation, headerInk: ink, isPresented: showsWeekly,
                                 chooseRegion: { showsRegionSearch = true }, close: closeWeekly)
+                    .padding(.top, typeSize.isAccessibilitySize ? 116 : 64)
                     .offset(x: geometry.size.width * (1 - weeklyProgress))
                     .allowsHitTesting(showsWeekly && switcherDrag == 0)
                     .accessibilityHidden(!showsWeekly)
             }
             .clipped()
-        }
-        .safeAreaInset(edge: .bottom, spacing: 8) {
-            weatherSwitcher
-                .padding(.horizontal, 24)
-                .padding(.bottom, 8)
+            .overlay(alignment: .top) {
+                header.padding(.horizontal, 24)
+            }
         }
         #if DEBUG || WEATHERHOOD_TESTING
         .overlay {
@@ -171,12 +166,13 @@ struct MainWeatherView: View {
             .accessibilityHidden(showsWeekly)
         }
         #endif
+        .overlay(alignment: .bottom) {
+            if !showsWeekly { timelineDrawer }
+        }
         .background {
             GeometryReader { backgroundGeometry in
                 // Rain is animated separately; never use a plate with baked-in streaks.
-                Image(backgroundAsset)
-                    .resizable()
-                    .scaledToFill()
+                PlanetBackground(asset: backgroundAsset)
                     .overlay { SkyLightWash(lighting: sun.lighting, effects: displayedEffects) }
                     .frame(width: backgroundGeometry.size.width, height: backgroundGeometry.size.height)
                     .clipped()
@@ -217,6 +213,10 @@ struct MainWeatherView: View {
             }
             .ignoresSafeArea()
         }
+        .contentShape(Rectangle())
+        .simultaneousGesture(SpatialTapGesture(coordinateSpace: .global).onEnded { value in
+            if !characterFrame.contains(value.location) { characterSpeech = nil }
+        })
         .foregroundStyle(ink)
         .preferredColorScheme(isNight ? .dark : .light)
         .alert(item: $notice) { item in
@@ -228,7 +228,14 @@ struct MainWeatherView: View {
             if followsCurrentTime && !effectPreview { state.scrub(to: Double(WeatherClock.minute(now))) }
             else if !effectPreview { state.advance() }
         }
-        .onChange(of: live.date) { _, _ in resetToNow() }
+        .onChange(of: live.date) { _, _ in resetToNow(); resetCharacterSpeech() }
+        .onChange(of: live.region?.id) { _, _ in resetCharacterSpeech() }
+        .onChange(of: showsWeekly) { _, _ in characterSpeech = nil }
+        .task(id: speechID) {
+            guard characterSpeech != nil else { return }
+            do { try await Task.sleep(for: .seconds(6)) } catch { return }
+            characterSpeech = nil
+        }
         .sheet(isPresented: Binding(
             get: { live.region == nil || showsRegionSearch },
             set: { showsRegionSearch = $0 }
@@ -262,16 +269,17 @@ struct MainWeatherView: View {
             showsRegionSearch = true
         }
         .onChange(of: scenePhase) { _, phase in
-            if phase != .active { state.pause() }
+            if phase != .active { state.pause(); characterSpeech = nil }
             else { live.refreshIfNeeded() }
         }
-        .onDisappear { state.pause() }
+        .onDisappear { state.pause(); characterSpeech = nil }
         #if DEBUG || WEATHERHOOD_TESTING
         .sheet(isPresented: $showsDeveloperSettings) {
             WeatherDeveloperSettings(values: $developerValues, sky: $previewSky,
                                      enabled: $effectPreview, rain: $previewRain, wind: $previewWind)
         }
         .onChange(of: effectPreview) { _, enabled in
+            resetCharacterSpeech()
             if enabled { state.pause() }
         }
         .onAppear {
@@ -280,6 +288,7 @@ struct MainWeatherView: View {
                let phase = SolarPhase(rawValue: value) { previewSolarPhase = phase }
             if let value = ProcessInfo.processInfo.environment["WEATHERHOOD_DESIGN_PRESET"],
                let preset = WeatherDesignPreset(rawValue: value) { selectDesign(preset) }
+            if ProcessInfo.processInfo.environment["WEATHERHOOD_CHARACTER_SPEECH"] == "1" { speakCharacter() }
             if ProcessInfo.processInfo.environment["WEATHERHOOD_DEVELOPER_SETTINGS"] == "1" {
                 showsDeveloperSettings = true
             }
@@ -365,6 +374,29 @@ struct MainWeatherView: View {
     }
     #endif
 
+    private func mainPanel(height: CGFloat) -> some View {
+        VStack(spacing: 0) {
+            if typeSize.isAccessibilitySize {
+                sceneContent(height: temperatureSize * 1.5 + 480)
+                    .opacity(1 - weeklyProgress)
+                PlanetBackground(asset: backgroundAsset).frame(height: 300)
+                    .overlay { SkyLightWash(lighting: sun.lighting, effects: displayedEffects) }
+                    .accessibilityLabel("\(scene.title) 하늘과 크레이터가 있는 행성 배경")
+                    .padding(.vertical, 16)
+                    .opacity(1 - weeklyProgress)
+            } else {
+                // Keep the header and timeline anchored to the viewport, not scroll content.
+                sceneContent(height: max(0, height - 220))
+                    .opacity(1 - weeklyProgress)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.top, typeSize.isAccessibilitySize ? 104 : 52)
+        .padding(.horizontal, 24)
+        .frame(maxWidth: .infinity, minHeight: height, alignment: .top)
+        .contentShape(Rectangle())
+    }
+
     private var weatherSwitcher: some View {
         GeometryReader { geometry in
             let segment = (geometry.size.width - 6) / 2
@@ -419,33 +451,120 @@ struct MainWeatherView: View {
     }
 
     private var header: some View {
-        locationButton
-            .padding(.horizontal, 52)
-            .frame(maxWidth: .infinity).frame(height: 52)
-            .overlay(alignment: .trailing) {
-                Button { state.pause(); onProfile(scene, temperature, effectPreview, backgroundAsset) } label: {
-                    Image(systemName: "person.crop.circle")
-                        .font(.system(size: 28))
-                        .frame(width: 52, height: 52)
-                        .contentShape(Rectangle())
+        GeometryReader { geometry in
+            let switchWidth = min(188, geometry.size.width * 0.54)
+            let locationWidth = max(44, (geometry.size.width - switchWidth) / 2 - 6)
+            ZStack(alignment: .top) {
+                weatherSwitcher
+                    .frame(width: typeSize.isAccessibilitySize ? geometry.size.width : switchWidth)
+                    .padding(.top, typeSize.isAccessibilitySize ? 56 : 4)
+                HStack(spacing: 0) {
+                    locationButton
+                        .frame(width: typeSize.isAccessibilitySize ? geometry.size.width - 60 : locationWidth,
+                               alignment: .center)
+                    Spacer(minLength: 0)
+                    Button { state.pause(); onProfile(scene, temperature, effectPreview, backgroundAsset) } label: {
+                        Image(systemName: "person.crop.circle")
+                            .font(.system(size: 28))
+                            .frame(width: 52, height: 52)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain).accessibilityLabel("마이 화면")
                 }
-                .buttonStyle(.plain).accessibilityLabel("마이 화면")
             }
+        }
+        .frame(height: typeSize.isAccessibilitySize ? 104 : 52)
     }
     private var locationButton: some View {
         Button { state.pause(); showsRegionSearch = true } label: {
-            Text(live.region?.displayAddress ?? live.region?.name ?? "지역 선택")
+            Text(live.region?.shortName ?? live.region?.name ?? "지역 선택")
                 .font(WeatherhoodTypography.font(.caption, weight: .bold))
-                .lineLimit(1)
-                .minimumScaleFactor(0.75)
+                .lineLimit(2)
+                .truncationMode(.head)
+                .multilineTextAlignment(.center)
+                .minimumScaleFactor(0.85)
                 .foregroundStyle(ink)
-                .padding(.horizontal, 8)
-                .frame(minHeight: 44)
+                .frame(maxWidth: .infinity, minHeight: 44)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel("\(live.region?.name ?? "지역 미선택"), 지역 선택")
     }
+    private func resetCharacterSpeech() {
+        characterSpeech = nil
+        characterTapCount = 0
+        lastCharacterSpeech = nil
+    }
+
+    private func speakCharacter() {
+        let weather = effectPreview ? [
+            "테스트 날씨야. \(displayedCondition).",
+            "지금은 \(displayedCondition) 상태를 보고 있어.",
+            "\(displayedCondition) 날씨를 테스트 중이야."
+        ] : CharacterDialogue.messages(today: live.todayError == nil ? live.today : nil, regionID: live.region?.id)
+        let next = CharacterDialogue.next(weather: weather, tapIndex: characterTapCount,
+                                          previous: lastCharacterSpeech)
+        characterTapCount += 1
+        lastCharacterSpeech = next
+        characterSpeech = next
+        speechID = UUID()
+    }
+
+    private func character(height: CGFloat) -> some View {
+        Button(action: speakCharacter) {
+            Image("PlanetCharacter")
+                .resizable()
+                .scaledToFit()
+                .frame(height: height)
+                .background(alignment: .bottom) {
+                    Ellipse().fill(.black.opacity(isNight ? 0.18 : 0.12))
+                        .frame(width: height * 0.43, height: 12)
+                        .blur(radius: 5)
+                        .padding(.bottom, height * 0.025)
+                }
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onGeometryChange(for: CGRect.self) { proxy in proxy.frame(in: .global) } action: { frame in
+            characterFrame = frame
+        }
+        .accessibilityLabel("웨더후드 캐릭터")
+        .accessibilityHint("탭하면 오늘 날씨나 짧은 이야기를 들려줘요")
+        .accessibilityValue(characterSpeech ?? "")
+        .overlay(alignment: .top) {
+            if let characterSpeech {
+                Text(characterSpeech)
+                    .font(WeatherhoodTypography.font(size: 17, relativeTo: .body))
+                    .foregroundStyle(Color(red: 0.26, green: 0.17, blue: 0.37))
+                    .multilineTextAlignment(.center)
+                    .lineSpacing(4)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 22)
+                    .padding(.top, 16)
+                    .padding(.bottom, 28)
+                    .frame(maxWidth: 280)
+                    .background {
+                        CharacterSpeechShape()
+                            .fill(LinearGradient(
+                                colors: [Color(red: 1, green: 0.99, blue: 0.95),
+                                         Color(red: 1, green: 0.94, blue: 0.85)],
+                                startPoint: .top, endPoint: .bottom))
+                            .overlay {
+                                CharacterSpeechShape()
+                                    .stroke(Color(red: 0.51, green: 0.37, blue: 0.69).opacity(0.22), lineWidth: 1.2)
+                            }
+                            .shadow(color: Color(red: 0.31, green: 0.19, blue: 0.46)
+                                .opacity(isNight ? 0.20 : 0.10), radius: 10, y: 5)
+                    }
+                    // Anchor the whole bubble above the image; wrapping grows upward.
+                    .visualEffect { content, geometry in
+                        content.offset(y: -geometry.size.height - 36)
+                    }
+                    .allowsHitTesting(false)
+            }
+        }
+    }
+
     private func sceneContent(height: CGFloat) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             CharacterTemperature(value: temperatureValue, size: temperatureSize,
@@ -453,11 +572,16 @@ struct MainWeatherView: View {
                 .contentShape(Rectangle())
             .accessibilityLabel("\(effectPreview ? "테스트 기온" : followsCurrentTime ? "최신 기온" : "선택 시간 기온") \(WeatherClock.temperature(temperatureValue))")
             .padding(.top, 24)
+            .offset(x: -12)
             Text(displayedCondition)
-                .font(WeatherhoodTypography.font(.title3, weight: .bold))
-                .foregroundStyle(ink)
+                .font(.system(.title3, design: .rounded, weight: .heavy))
+                .foregroundStyle(LinearGradient(
+                    colors: WeatherHeadlinePalette(value: temperatureValue, effects: displayedEffects, isNight: isNight).colors,
+                    startPoint: .topLeading, endPoint: .bottomTrailing))
+                .modifier(WeatherHeadlineContrast())
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.top, 4)
+                .offset(x: -12)
             .accessibilityLabel(displayedCondition)
             if !effectPreview && (live.loading || live.todayError != nil) {
                 VStack(alignment: .leading, spacing: 6) {
@@ -484,9 +608,13 @@ struct MainWeatherView: View {
             Spacer(minLength: 0)
             Color.clear.frame(height: 1)
                 .accessibilityElement()
-                .accessibilityLabel("손을 흔드는 보라색 오리너구리 웨더후드")
+                .accessibilityLabel("부드러운 크레이터가 있는 행성 지면")
         }
-        .frame(maxWidth: .infinity, alignment: .leading).frame(height: height)
+        .frame(maxWidth: .infinity, alignment: .leading).frame(height: height, alignment: .top)
+        .overlay(alignment: .bottom) {
+            character(height: min(300, max(120, height * 0.49)))
+                .padding(.bottom, 12)
+        }
         .contentShape(Rectangle())
         .simultaneousGesture(DragGesture(minimumDistance: 30).onEnded { value in
             guard !showsWeekly,
@@ -496,29 +624,92 @@ struct MainWeatherView: View {
         })
         .accessibilityAction(named: "주간 날씨 보기", openWeekly)
     }
+    private func setTimeline(_ visible: Bool) {
+        guard visible != showsTimeline else { return }
+        state.pause()
+        characterSpeech = nil
+        if visible {
+            timelineOrigin = (state.minute, followsCurrentTime, effectPreview, previewScene)
+        } else if let origin = timelineOrigin {
+            followsCurrentTime = origin.followsNow
+            effectPreview = origin.preview
+            previewScene = origin.scene
+            state.scrub(to: Double(origin.followsNow && !origin.preview ? WeatherClock.minute() : origin.minute))
+            timelineOrigin = nil
+        }
+        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.22)) {
+            showsTimeline = visible
+        }
+    }
+
+    private var timelineDrawer: some View {
+        VStack(spacing: 0) {
+            Button { setTimeline(!showsTimeline) } label: {
+                VStack(spacing: 3) {
+                    Image(systemName: showsTimeline ? "chevron.down" : "chevron.up")
+                        .font(.system(size: 17, weight: .semibold))
+                    if !showsTimeline {
+                        Text("시간별 날씨")
+                            .font(WeatherhoodTypography.font(.caption))
+                    }
+                }
+                .foregroundStyle(ink)
+                .frame(maxWidth: .infinity)
+                .frame(height: showsTimeline ? 32 : 68)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(showsTimeline ? "타임라인 닫기" : "타임라인 열기")
+            .accessibilityHint(showsTimeline ? "아래로 쓸어도 닫을 수 있어요" : "위, 아래 또는 오른쪽으로 쓸어도 열 수 있어요")
+            if showsTimeline {
+                timeline
+                    .padding(.horizontal, 24)
+                    .padding(.bottom, 6)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+        }
+        .background {
+            if showsTimeline {
+                UnevenRoundedRectangle(topLeadingRadius: 26, topTrailingRadius: 26)
+                    .fill(isNight ? Color(red: 0.16, green: 0.16, blue: 0.29) : Color(red: 1, green: 0.96, blue: 0.91))
+                    .shadow(color: .black.opacity(0.06), radius: 12, y: -3)
+                    .ignoresSafeArea(.container, edges: .bottom)
+            }
+        }
+        .contentShape(Rectangle())
+        .simultaneousGesture(DragGesture(minimumDistance: 16).onEnded { value in
+            let horizontal = value.translation.width
+            let vertical = value.translation.height
+            if showsTimeline {
+                // Keep horizontal drags available for scrubbing the time ruler.
+                if vertical > 24, vertical > abs(horizontal) * 1.25 {
+                    setTimeline(false)
+                }
+            } else if abs(vertical) > 24, abs(vertical) > abs(horizontal) * 1.25 {
+                setTimeline(true)
+            } else if horizontal > 24, horizontal > abs(vertical) * 1.25 {
+                setTimeline(true)
+            }
+        })
+    }
+
     private var timeline: some View {
         VStack(spacing: 0) {
-            HStack {
-                Text(effectPreview ? "개발자 테스트" : "오늘 · \(state.timeLabel)")
-                Spacer()
-                Button("지금으로") {
-                    effectPreview = false
-                    resetToNow()
-                    live.refreshIfNeeded()
-                }
-                .buttonStyle(.plain)
-                .frame(minWidth: 44, minHeight: 44)
-            }
-            .frame(height: 20)
-            .font(WeatherhoodTypography.font(.caption))
-            .foregroundStyle(ink)
+            Text(effectPreview ? "개발자 테스트" : "오늘 · \(state.timeLabel)")
+                .font(WeatherhoodTypography.font(.caption))
+                .foregroundStyle(ink)
+                .frame(maxWidth: .infinity, minHeight: 20, alignment: .leading)
             SceneTimeRuler(minute: state.minute, ink: ink,
                            forecast: live.today, isPreview: effectPreview) { scrub($0) }
         }
     }
     private func openWeekly() {
+        if showsTimeline { setTimeline(false) }
         state.pause()
-        withAnimation(.easeInOut(duration: 0.2)) { showsWeekly = true }
+        withAnimation(.easeInOut(duration: 0.2)) {
+            showsTimeline = false
+            showsWeekly = true
+        }
     }
 
     private func closeWeekly() {
@@ -597,6 +788,7 @@ private struct SceneTimeRuler: View {
                 .contentShape(Rectangle())
                 .gesture(DragGesture(minimumDistance: 3)
                     .onChanged { value in
+                        guard abs(value.translation.width) > abs(value.translation.height) else { return }
                         if dragOrigin == nil { dragOrigin = min(lastMinute, minute) }
                         let value = Double(dragOrigin ?? minute) + Double(value.translation.width / width) * Double(lastMinute)
                         onChange(min(lastMinute, max(0, Int(value.rounded()))))
@@ -623,10 +815,10 @@ private struct SceneTimeRuler: View {
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .topLeading)
-                .frame(height: 48)
+                .frame(height: 64)
             }
         }
-        .frame(height: 72)
+        .frame(height: 88)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("날씨 시각")
         .accessibilityValue(String(format: "%02d시 %02d분", minute / 60, minute % 60))
@@ -650,18 +842,31 @@ extension WeatherScene {
     }
 }
 
-/// Decorative numerals only; weather data, layout, and the app's text typography stay unchanged.
-private struct CharacterTemperature: View {
+/// A dark glyph edge and a soft light halo separate text from both sky and buildings.
+private struct WeatherHeadlineContrast: ViewModifier {
+    private let outline = Color(red: 0.16, green: 0.10, blue: 0.25)
+
+    func body(content: Content) -> some View {
+        content
+            .compositingGroup()
+            .shadow(color: outline, radius: 0, x: -0.8, y: 0)
+            .shadow(color: outline, radius: 0, x: 0.8, y: 0)
+            .shadow(color: outline, radius: 0, x: 0, y: -0.8)
+            .shadow(color: outline, radius: 0, x: 0, y: 0.8)
+            .shadow(color: .white.opacity(0.75), radius: 2)
+            .shadow(color: outline.opacity(0.45), radius: 3, y: 2)
+    }
+}
+
+/// Shared weather colors for the main temperature and condition label.
+private struct WeatherHeadlinePalette {
     let value: Double?
-    let size: CGFloat
     let effects: WeatherEffectConfiguration
     let isNight: Bool
-
     private var wet: Bool { effects.precipitation == "rain" || effects.precipitation == "rain_snow" }
     private var snowy: Bool { effects.precipitation == "snow" || effects.precipitation == "rain_snow" }
     private var cold: Bool { (value ?? 10) <= 0 }
-    private var violet: Color { Color(red: 0.48, green: 0.29, blue: 0.73) }
-    private var colors: [Color] {
+    var colors: [Color] {
         if value == nil { return [.white, Color(white: 0.75)] }
         if wet || snowy || cold {
             return [Color(red: 0.90, green: 0.85, blue: 1),
@@ -677,6 +882,22 @@ private struct CharacterTemperature: View {
         return [Color(red: 1, green: 0.93 - warmth * 0.07, blue: 0.57),
                 Color(red: 1, green: 0.78 - warmth * 0.13, blue: 0.24),
                 Color(red: 0.91, green: 0.61 - warmth * 0.12, blue: 0.16)]
+    }
+}
+
+/// Decorative numerals only; weather data, layout, and the app's text typography stay unchanged.
+private struct CharacterTemperature: View {
+    let value: Double?
+    let size: CGFloat
+    let effects: WeatherEffectConfiguration
+    let isNight: Bool
+
+    private var wet: Bool { effects.precipitation == "rain" || effects.precipitation == "rain_snow" }
+    private var snowy: Bool { effects.precipitation == "snow" || effects.precipitation == "rain_snow" }
+    private var cold: Bool { (value ?? 10) <= 0 }
+    private var violet: Color { Color(red: 0.48, green: 0.29, blue: 0.73) }
+    private var colors: [Color] {
+        WeatherHeadlinePalette(value: value, effects: effects, isNight: isNight).colors
     }
     private var glyphs: some View {
         Text(WeatherClock.temperature(value))
@@ -724,7 +945,32 @@ private struct CharacterTemperature: View {
                     }
                 }.allowsHitTesting(false).accessibilityHidden(true)
             }
-            .shadow(color: violet.opacity(0.22), radius: 2, x: 0, y: 3)
+            .modifier(WeatherHeadlineContrast())
+            .scaleEffect(x: 0.82, y: 1, anchor: .leading)
+    }
+}
+
+
+/// One outline joins the rounded body and its soft, slightly curved tail.
+private struct CharacterSpeechShape: Shape {
+    func path(in rect: CGRect) -> Path {
+        let bottom = rect.maxY - 12
+        let radius = min(24, (rect.height - 12) / 2)
+        var path = Path()
+        path.move(to: CGPoint(x: rect.minX + radius, y: rect.minY))
+        path.addLine(to: CGPoint(x: rect.maxX - radius, y: rect.minY))
+        path.addQuadCurve(to: CGPoint(x: rect.maxX, y: rect.minY + radius), control: CGPoint(x: rect.maxX, y: rect.minY))
+        path.addLine(to: CGPoint(x: rect.maxX, y: bottom - radius))
+        path.addQuadCurve(to: CGPoint(x: rect.maxX - radius, y: bottom), control: CGPoint(x: rect.maxX, y: bottom))
+        path.addLine(to: CGPoint(x: rect.minX + rect.width * 0.60, y: bottom))
+        path.addQuadCurve(to: CGPoint(x: rect.minX + rect.width * 0.53, y: rect.maxY - 1), control: CGPoint(x: rect.minX + rect.width * 0.58, y: rect.maxY - 1))
+        path.addQuadCurve(to: CGPoint(x: rect.minX + rect.width * 0.50, y: bottom), control: CGPoint(x: rect.minX + rect.width * 0.52, y: rect.maxY - 1))
+        path.addLine(to: CGPoint(x: rect.minX + radius, y: bottom))
+        path.addQuadCurve(to: CGPoint(x: rect.minX, y: bottom - radius), control: CGPoint(x: rect.minX, y: bottom))
+        path.addLine(to: CGPoint(x: rect.minX, y: rect.minY + radius))
+        path.addQuadCurve(to: CGPoint(x: rect.minX + radius, y: rect.minY), control: CGPoint(x: rect.minX, y: rect.minY))
+        path.closeSubpath()
+        return path
     }
 }
 
