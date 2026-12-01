@@ -81,3 +81,19 @@ xcrun swiftc -swift-version 6 Weatherhood/WeatherAPI.swift Weatherhood/MainWeath
 상단 지역명 배치, 날씨 상태의 텍스트 표시, 일출·일몰 카드 제거를 시뮬레이터에서 확인했다. 개발자 버튼은 실제 드래그 이동 후 탭하여 설정 팝오버가 열리는 것을 확인했다. 현재 위치 코드는 통합 빌드에 포함되지만 GPS 권한·실기기 전 과정은 이번 검증에서 확인하지 않았다.
 
 2026-11-29 메인 정비: 최신 dev에서 Testing·일반 Release 시뮬레이터 빌드, 지역 복원·손상 데이터·조회 실패 유지 및 기존 API·효과 매핑 검사 통과. Testing 산출물의 암호화 선언도 유지됨을 확인했다. 최초 검색 선택과 앱 종료 후 지역 복원은 앞선 시뮬레이터에서 확인했다. Blender 시안은 90프레임 발 고정·루트 이동 없음·작성 회전의 중립 복귀 검사를 통과했다. GPS 실기기 전 과정과 앱 내 인사 모션은 미검증/미연동이다.
+
+
+## 행성 배경·캐릭터 대화 통합 검증
+
+기획 원본: [날씨 표현](https://github.com/kdywjs/weatherhood-specs/tree/main/specs/weather-presentation), [날씨 정보](https://github.com/kdywjs/weatherhood-specs/tree/main/specs/weather-information), [캐릭터 대화](https://github.com/kdywjs/weatherhood-specs/tree/main/specs/character-dialogue).
+
+2026-12-01: 최신 dev의 시간별·주간 예보와 태양 조명을 유지하면서 승인된 행성 자산·정지 캐릭터·말풍선·상단 탐색·접힘 타임라인을 통합했다. API·지역 복원·태양 경계, 강수/하늘 매핑, 대화 선택 CLI 검사를 통과했다. 기존 로컬 화면에서 낮밤 × 하늘 상태 6개 지평선 좌표 일치, 머리 위 말풍선과 바깥 탭 닫힘을 확인했다. 실제 서버 예보 말풍선, 실기기, 큰 글자 전체 조합과 최종 패널의 방향별 스와이프는 독립 실행 검증 미완료다.
+
+대화 회귀 검사:
+
+```sh
+xcrun swiftc -swift-version 6 Weatherhood/WeatherAPI.swift Weatherhood/CharacterDialogue.swift Tests/CharacterDialogueChecks.swift -o /tmp/weatherhood-dialogue-checks
+/tmp/weatherhood-dialogue-checks
+```
+
+통합 Testing 및 기기용 Release(WEATHERHOOD_TESTING) 빌드를 통과했다. 추가 요청으로 패널을 48pt 낮추고 `지금으로` 버튼을 제거했으며 닫을 때 열기 전 시각을 복원한다(현재 추적 상태였다면 현재 시각). 추가 변경 후 Testing 빌드도 통과했다.

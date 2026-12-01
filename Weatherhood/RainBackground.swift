@@ -46,6 +46,7 @@ private final class RainParticleScene: SKScene {
     private let foregroundSnow = SKEmitterNode()
     private let windDust = SKEmitterNode()
     private let atmosphere = SKNode()
+    private let stars = SKNode()
     private var effects: WeatherEffectConfiguration?
     private var baseDistantRate: CGFloat = 0
     private var baseNearbyRate: CGFloat = 0
@@ -159,6 +160,8 @@ private final class RainParticleScene: SKScene {
                 UIBezierPath(ovalIn: CGRect(x: inset, y: inset / 2, width: 256 - inset * 2, height: 128 - inset)).fill()
             }
         })
+        stars.zPosition = -2
+        addChild(stars)
         atmosphere.zPosition = -1
         addChild(atmosphere)
         particlesConfigured = true
@@ -275,9 +278,64 @@ private final class RainParticleScene: SKScene {
         windDust.resetSimulation()
     }
 
+    private func layoutStars() {
+        stars.removeAllChildren()
+        guard let effect = effects, effect.starCount > 0 else { return }
+        let mask = effect.sky == .partlyCloudy ? PlanetSkyMask(asset: effect.backgroundAsset) : nil
+        // A deterministic distribution keeps stars in place during weather refreshes.
+        for index in 0..<256 {
+            if stars.children.count >= effect.starCount { break }
+            let x = CGFloat((index * 73 + 19) % 257) / 257
+            let topY = 0.07 + CGFloat((index * 97 + 31) % 251) / 251 * 0.51
+            if effect.sky == .partlyCloudy && !(mask?.isOpenSky(x: x, y: topY, viewport: size) ?? false) { continue }
+            let prominent = index % 7 == 0
+            let radius: CGFloat = prominent ? 2.4 : 0.9
+            let star: SKShapeNode
+            if prominent {
+                // Four soft points make the bright phase read as a sparkle, not a static dot.
+                let path = CGMutablePath()
+                for point in 0..<8 {
+                    let angle = CGFloat(point) * .pi / 4
+                    let length = point.isMultiple(of: 2) ? radius : radius * 0.22
+                    let position = CGPoint(x: cos(angle) * length, y: sin(angle) * length)
+                    if point == 0 { path.move(to: position) } else { path.addLine(to: position) }
+                }
+                path.closeSubpath()
+                star = SKShapeNode(path: path)
+            } else {
+                star = SKShapeNode(circleOfRadius: radius)
+            }
+            star.fillColor = UIColor(red: 0.91, green: 0.95, blue: 1, alpha: 1)
+            star.strokeColor = .clear
+            star.glowWidth = prominent ? 2.0 : 0.5
+            star.position = CGPoint(x: x * size.width, y: (1 - topY) * size.height)
+            let low: CGFloat = prominent ? 0.08 : 0.12
+            let high: CGFloat = effect.sky == .partlyCloudy ? 0.85 : 1.0
+            let duration = 0.55 + Double(index % 7) * 0.13
+            star.alpha = low
+            star.setScale(0.7)
+            let brighten = SKAction.group([
+                .fadeAlpha(to: high, duration: duration),
+                .scale(to: prominent ? 1.25 : 1.0, duration: duration)
+            ])
+            let dim = SKAction.group([
+                .fadeAlpha(to: low, duration: duration * 1.5),
+                .scale(to: 0.7, duration: duration * 1.5)
+            ])
+            brighten.timingMode = .easeInEaseOut
+            dim.timingMode = .easeInEaseOut
+            star.run(.sequence([
+                .wait(forDuration: Double(index % 13) * 0.10),
+                .repeatForever(.sequence([brighten, dim, .wait(forDuration: 0.2)]))
+            ]), withKey: "twinkle")
+            stars.addChild(star)
+        }
+    }
+
     private func layoutAtmosphere() {
         guard particlesConfigured, size.width > 0, size.height > 0 else { return }
         atmosphere.removeAllChildren()
+        layoutStars()
         guard let effect = effects, let texture = cloudTexture else { return }
         let cloudCount = effect.sky == .overcast ? 5 : effect.sky == .partlyCloudy ? 3 : 0
         for index in 0..<cloudCount {
@@ -308,5 +366,45 @@ private final class RainParticleScene: SKScene {
             glow.run(.repeatForever(.sequence([.fadeAlpha(to: 0.08, duration: 4), .fadeAlpha(to: 0.14, duration: 4)])))
             atmosphere.addChild(glow)
         }
+    }
+}
+
+/// Sample the approved night plate so stars do not appear on its baked cloud shapes.
+private struct PlanetSkyMask {
+    private let pixels: [UInt8]
+    private let imageSize: CGSize
+    private let width = 128
+    private let height = 256
+
+    init?(asset: String) {
+        guard let image = UIImage(named: asset)?.cgImage else { return nil }
+        imageSize = CGSize(width: image.width, height: image.height)
+        var bytes = [UInt8](repeating: 0, count: 128 * 256 * 4)
+        let rendered = bytes.withUnsafeMutableBytes { buffer -> Bool in
+            guard let context = CGContext(data: buffer.baseAddress, width: 128, height: 256,
+                bitsPerComponent: 8, bytesPerRow: 128 * 4, space: CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
+            context.draw(image, in: CGRect(x: 0, y: 0, width: 128, height: 256))
+            return true
+        }
+        guard rendered else { return nil }
+        pixels = bytes
+    }
+
+    func isOpenSky(x: CGFloat, y: CGFloat, viewport: CGSize) -> Bool {
+        // Match PlanetBackground's top-aligned, normalized sky framing.
+        let u = x
+        let v = y / PlanetBackground.skyHeightScale
+        let px = min(width - 1, max(0, Int(u * CGFloat(width))))
+        let py = min(height - 1, max(0, Int(v * CGFloat(height))))
+        // Include a small margin around clouds rather than placing stars on bright rims.
+        for dy in -2...2 {
+            for dx in -2...2 {
+                let offset = (min(height - 1, max(0, py + dy)) * width + min(width - 1, max(0, px + dx))) * 4
+                let brightness = (Double(pixels[offset]) * 0.2126 + Double(pixels[offset + 1]) * 0.7152 + Double(pixels[offset + 2]) * 0.0722) / 255
+                if brightness > 0.25 { return false }
+            }
+        }
+        return true
     }
 }

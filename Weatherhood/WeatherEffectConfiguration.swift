@@ -9,21 +9,27 @@ struct WeatherEffectConfiguration: Equatable {
     var wind: WindPreviewLevel = .calm
 
     var backgroundAsset: String {
-        if solarPhase == .night {
-            if precipitation == "rain" || precipitation == "rain_snow" { return "WeatherNightWet" }
-            if sky == .overcast || sky == .unknown { return "WeatherNightOvercast" }
-            return sky == .partlyCloudy ? "WeatherNightPartlyCloudy" : "WeatherNightClear"
+        let prefix = solarPhase == .night ? "PlanetNight" : "PlanetDay"
+        switch sky {
+        case .sunny: return prefix + "Clear"
+        case .partlyCloudy: return prefix + "Clouds"
+        case .overcast, .unknown: return prefix + "Overcast"
         }
-        if sky == .overcast && (precipitation == "rain" || precipitation == "rain_snow") {
-            return "WeatherWet"
+    }
+
+    // Decorative stars, not an astronomical visibility prediction.
+    var starCount: Int {
+        guard solarPhase == .night, precipitation == "none" else { return 0 }
+        switch sky {
+        case .sunny: return 64
+        case .partlyCloudy: return 22
+        case .overcast, .unknown: return 0
         }
-        return sky.asset
     }
 
     func artwork(for lighting: SkyLighting) -> String {
         var visual = self
         visual.solarPhase = lighting == .night ? .night : .day
-        if visual.rainFactor > 0 { return lighting == .night ? "WeatherNightWet" : "WeatherWet" }
         return visual.backgroundAsset
     }
 

@@ -69,6 +69,24 @@ struct WeatherEffectMappingChecks {
         values.slotMissing = true
         precondition(config() == WeatherEffectConfiguration())
         precondition(values.display("humidity", unit: "%", hourly: true) == "정보 없음")
+        for sky in SkyPreviewLevel.allCases {
+            for phase in [SolarPhase.day, .night, .unknown] {
+                let dry = WeatherEffectConfiguration(sky: sky, solarPhase: phase)
+                for precipitation in ["rain", "snow", "rain_snow", "null"] {
+                    let wet = WeatherEffectConfiguration(sky: sky, solarPhase: phase, precipitation: precipitation)
+                    precondition(wet.backgroundAsset == dry.backgroundAsset, "Precipitation stays in SpriteKit")
+                    precondition(wet.starCount == 0, "No stars in precipitation or unknown precipitation")
+                }
+                if phase != .night || sky == .unknown || sky == .overcast {
+                    precondition(dry.starCount == 0)
+                }
+                if phase == .night && sky == .sunny { precondition(dry.starCount == 64) }
+                if phase == .night && sky == .partlyCloudy { precondition(dry.starCount == 22) }
+            }
+        }
+        precondition(WeatherEffectConfiguration(sky: .sunny, solarPhase: .day).backgroundAsset == "PlanetDayClear")
+        precondition(WeatherEffectConfiguration(sky: .overcast, solarPhase: .night).backgroundAsset == "PlanetNightOvercast")
+        print("PASS: planet background independent of precipitation; stars limited to known dry clear/partly cloudy nights")
         print("PASS: precipitation grouping, boundaries, ranges, periods, missing data, manual override and excluded effects")
     }
 }

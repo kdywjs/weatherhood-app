@@ -143,8 +143,7 @@ private struct ProfileView: View {
 
     private var weatherCover: some View {
         GeometryReader { geometry in
-            Image(backgroundAsset)
-                .resizable().scaledToFill()
+            PlanetBackground(asset: backgroundAsset)
                 .frame(width: geometry.size.width, height: geometry.size.height, alignment: .top)
                 .clipped()
                 .accessibilityLabel("\(scene.title), \(WeatherClock.temperature(temperature.map(Double.init))). \(weatherCaption)")
