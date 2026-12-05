@@ -110,7 +110,7 @@ struct MainWeatherView: View {
             .allowsHitTesting(!showsWeekly)
             .accessibilityHidden(showsWeekly)
             .overlay(alignment: .top) {
-                WeatherInfoView(live: live, presentation: weeklyPresentation, headerInk: ink, isPresented: showsWeekly,
+                WeatherInfoView(live: live, presentation: weeklyPresentation, isPresented: showsWeekly,
                                 chooseRegion: { showsRegionSearch = true }, close: closeWeekly)
                     .padding(.top, typeSize.isAccessibilitySize ? 116 : 64)
                     .offset(x: geometry.size.width * (1 - weeklyProgress))
@@ -193,8 +193,9 @@ struct MainWeatherView: View {
                     let scale = max(size.width / 300, size.height / 652)
                     let effects = weeklyPresentation.effects
                     let asset = effects.artwork(for: sun.lighting)
-                    Image(asset)
+                    Image("Weekly" + asset)
                         .resizable()
+                        .interpolation(.none)
                         .frame(width: 852 * scale, height: 1846 * scale)
                         .overlay { SkyLightWash(lighting: sun.lighting, effects: effects) }
                         .offset(x: -548 * scale, y: 0)
@@ -402,13 +403,17 @@ struct MainWeatherView: View {
             let segment = (geometry.size.width - 6) / 2
             let position = segment * weeklyProgress
             ZStack(alignment: .leading) {
-                Capsule().fill(.ultraThinMaterial)
-                    .overlay { Capsule().fill(WeatherTheme.ink.opacity(0.43 * weeklyProgress)) }
-                    .padding(.vertical, 4)
-                Capsule()
-                    .fill(.white.opacity(0.88))
-                    .frame(width: segment, height: 30)
-                    .offset(x: 3 + position)
+                if showsWeekly {
+                    WeeklyPixelPanel().fill(WeeklyPixel.ink).padding(.vertical, 4)
+                    WeeklyPixelPanel().fill(WeeklyPixel.highlight)
+                        .frame(width: segment, height: 30).offset(x: 3 + position)
+                } else {
+                    Capsule().fill(.ultraThinMaterial)
+                        .overlay { Capsule().fill(WeatherTheme.ink.opacity(0.43 * weeklyProgress)) }
+                        .padding(.vertical, 4)
+                    Capsule().fill(.white.opacity(0.88))
+                        .frame(width: segment, height: 30).offset(x: 3 + position)
+                }
                 HStack(spacing: 0) {
                     switchLabel("현재 날씨", selected: position < segment / 2)
                     switchLabel("주간 날씨", selected: position >= segment / 2)
@@ -445,7 +450,7 @@ struct MainWeatherView: View {
 
     private func switchLabel(_ title: String, selected: Bool) -> some View {
             Text(title)
-                .font(WeatherhoodTypography.font(.footnote, weight: .bold))
+                .font(WeatherhoodTypography.font(.footnote, weight: .bold, family: showsWeekly ? .weeklyPixel : .standard))
                 .foregroundStyle(selected ? Color(red: 0.36, green: 0.18, blue: 0.85) : .white)
                 .frame(maxWidth: .infinity, minHeight: 44)
     }
@@ -478,7 +483,7 @@ struct MainWeatherView: View {
     private var locationButton: some View {
         Button { state.pause(); showsRegionSearch = true } label: {
             Text(live.region?.shortName ?? live.region?.name ?? "지역 선택")
-                .font(WeatherhoodTypography.font(.caption, weight: .bold))
+                .font(WeatherhoodTypography.font(.caption, weight: .bold, family: showsWeekly ? .weeklyPixel : .standard))
                 .lineLimit(2)
                 .truncationMode(.head)
                 .multilineTextAlignment(.center)
