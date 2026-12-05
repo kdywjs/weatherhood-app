@@ -48,6 +48,7 @@ struct WeatherHour: Decodable, Sendable {
     let sky: String?
     let precipitationType: String?
     let precipitationAmount: WeatherAmount?
+    let lightningExpected: Bool?
     let windSpeedMps: Double?
     let humidityPercent: Double?
     let precipitationProbabilityPercent: Double?
