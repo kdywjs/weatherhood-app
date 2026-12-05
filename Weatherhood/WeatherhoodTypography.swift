@@ -2,13 +2,15 @@ import SwiftUI
 import CoreText
 import UIKit
 
-/// The only type family for app-authored text. SF Symbols and OS-owned UI are exceptions.
+/// Fonts for app-authored text.
 enum WeatherhoodTypography {
+    enum Family { case standard, weeklyPixel }
     enum Weight { case regular, bold }
     static let regularName = "LINESeedSansKR-Regular"
     static let boldName = "LINESeedSansKR-Bold"
 
-    static func font(_ style: Font.TextStyle = .body, weight: Weight = .regular) -> Font {
+    static func font(_ style: Font.TextStyle = .body, weight: Weight = .regular,
+                     family: Family = .standard) -> Font {
         let size: CGFloat
         switch style {
         case .largeTitle: size = 34
@@ -22,6 +24,10 @@ enum WeatherhoodTypography {
         case .caption: size = 12
         case .caption2: size = 11
         @unknown default: size = 17
+        }
+        if family == .weeklyPixel {
+            return .custom(weight == .bold ? "Galmuri11-Bold" : "Galmuri11-Regular",
+                           size: style == .largeTitle ? 36 : max(12, size), relativeTo: style)
         }
         return font(size: size, relativeTo: style, weight: weight)
     }
@@ -37,7 +43,8 @@ enum WeatherhoodTypography {
     }
 
     @MainActor static func registerFonts() {
-        for (file, name) in [("LINESeedKR-Rg", regularName), ("LINESeedKR-Bd", boldName)] {
+        for (file, name) in [("LINESeedKR-Rg", regularName), ("LINESeedKR-Bd", boldName),
+                             ("Galmuri11", "Galmuri11-Regular"), ("Galmuri11-Bold", "Galmuri11-Bold")] {
             guard UIFont(name: name, size: 17) == nil else { continue }
             guard let url = Bundle.main.url(forResource: file, withExtension: "ttf", subdirectory: "Fonts") else {
                 preconditionFailure("Missing bundled font: \(file)")
@@ -45,7 +52,7 @@ enum WeatherhoodTypography {
             var error: Unmanaged<CFError>?
             let registered = CTFontManagerRegisterFontsForURL(url as CFURL, .process, &error)
             precondition(registered && UIFont(name: name, size: 17) != nil,
-                         "LINE Seed KR registration failed: \(String(describing: error))")
+                         "Font registration failed for \(file): \(String(describing: error))")
         }
         let appearance = UINavigationBarAppearance()
         appearance.configureWithDefaultBackground()
