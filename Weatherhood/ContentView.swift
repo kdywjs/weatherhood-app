@@ -13,7 +13,7 @@ struct ContentView: View {
                     ProfileView(
                         scene: profileWeather?.scene ?? WeatherScene.forecast(weather.selectedForecast.condition, minute: weather.minute),
                         temperature: profileWeather?.temperature,
-                        backgroundAsset: profileWeather?.asset ?? "WeatherOvercast",
+                        backgroundAsset: profileWeather?.asset ?? "PixelPlanetDayOvercast",
                         weatherCaption: profileWeather?.preview == true ? "디자인 미리보기" : "선택한 지역 · 선택 시각의 날씨"
                     )
             }
@@ -119,7 +119,7 @@ private struct ProfileView: View {
             #endif
         }
         .ignoresSafeArea(.container, edges: .top)
-        .background(ProfilePalette.background)
+        .background(PixelPalette.cream)
         .foregroundStyle(ProfilePalette.ink)
         .font(WeatherhoodTypography.font(.body))
         .preferredColorScheme(.light)
@@ -155,12 +155,12 @@ private struct ProfileView: View {
     private var profileHeader: some View {
         let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 16)) : AnyLayout(HStackLayout(alignment: .center, spacing: 16))
         return layout {
-                Image("WeatherhoodVioletLight02")
-                    .resizable().scaledToFill().frame(width: 96, height: 96)
-                    .scaleEffect(1.45, anchor: .top)
+                Image("PixelPlanetCharacter")
+                    .resizable().interpolation(.none).scaledToFit().frame(width: 96, height: 96)
+                    .scaleEffect(1, anchor: .top)
                     .background(ProfilePalette.banner)
-                    .clipShape(Circle())
-                    .overlay(Circle().stroke(.white, lineWidth: 4))
+                    .clipShape(PixelPanel())
+                    .overlay(PixelPanel().stroke(PixelPalette.ink, lineWidth: 2))
                     .offset(y: typeSize.isAccessibilitySize ? 0 : -32)
                     .accessibilityLabel("보라색 오리너구리 프로필")
             VStack(alignment: .leading, spacing: 0) {
@@ -188,15 +188,14 @@ private struct ProfileView: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.vertical, 20)
                 if !typeSize.isAccessibilitySize {
-                    Image("WeatherhoodVioletLight02")
-                        .resizable().scaledToFill().frame(width: 100, height: 112)
-                        .scaleEffect(1.4, anchor: .top).clipped().accessibilityHidden(true)
+                    Image("PixelPlanetCharacter")
+                        .resizable().interpolation(.none).scaledToFit().frame(width: 100, height: 112)
+                        .scaleEffect(1, anchor: .top).clipped().accessibilityHidden(true)
                 }
             }
             .padding(.leading, 20).padding(.trailing, 8)
             .frame(maxWidth: .infinity, minHeight: 112, alignment: .leading)
-            .background(ProfilePalette.banner, in: RoundedRectangle(cornerRadius: 16))
-            .clipShape(RoundedRectangle(cornerRadius: 16))
+            .pixelPanel(fill: PixelPalette.lavender.opacity(0.5))
         }.buttonStyle(.plain)
     }
     private func inform(_ message: String) { notice = message; showsNotice = true }
@@ -209,7 +208,7 @@ private struct ProfileView: View {
     }
     private func rowLabel(_ title: String, icon: String, value: String? = nil, showsChevron: Bool = false) -> some View {
         HStack(spacing: 16) {
-            Image(systemName: icon).font(.system(size: 22, weight: .regular)).frame(width: 24)
+            PixelIcon(name: icon, size: 24)
                 .accessibilityHidden(true)
             let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4)) : AnyLayout(HStackLayout(spacing: 8))
             layout {
@@ -218,8 +217,7 @@ private struct ProfileView: View {
                 if let value { Text(value).foregroundStyle(ProfilePalette.muted).fixedSize(horizontal: false, vertical: true) }
             }.frame(maxWidth: .infinity, alignment: .leading)
             if showsChevron {
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 13, weight: .semibold))
+                PixelIcon(name: "chevron.right", size: 16)
                     .foregroundStyle(ProfilePalette.muted)
                     .accessibilityHidden(true)
             }
