@@ -1,0 +1,7 @@
+Galmuri 11 Regular / Bold — official release v2.40.4
+Author: Lee Minseo (quiple)
+https://github.com/quiple/galmuri
+https://github.com/quiple/galmuri/releases/tag/v2.40.4
+Downloaded 2026-12-05. Original unmodified outline TTF files.
+License: SIL Open Font License 1.1; see Galmuri-LICENSE.txt.
+PostScript names: Galmuri11-Regular, Galmuri11-Bold.

@@ -9,11 +9,17 @@ struct WeatherEffectConfiguration: Equatable {
     var wind: WindPreviewLevel = .calm
 
     var backgroundAsset: String {
-        let prefix = solarPhase == .night ? "PlanetNight" : "PlanetDay"
-        switch sky {
-        case .sunny: return prefix + "Clear"
-        case .partlyCloudy: return prefix + "Clouds"
-        case .overcast, .unknown: return prefix + "Overcast"
+        let prefix = solarPhase == .night ? "PixelPlanetNight" : "PixelPlanetDay"
+        switch precipitation {
+        case "rain": return prefix + "Rain"
+        case "snow": return prefix + "Snow"
+        case "rain_snow": return prefix + "Mixed"
+        default:
+            switch sky {
+            case .sunny: return prefix + "Clear"
+            case .partlyCloudy: return prefix + "Clouds"
+            case .overcast, .unknown: return prefix + "Overcast"
+            }
         }
     }
 

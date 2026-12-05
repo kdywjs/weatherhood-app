@@ -121,12 +121,12 @@ private final class RainParticleScene: SKScene {
         groundSpray.particleAlpha = 0.4
         groundSpray.particleAlphaSpeed = -1.1
         addChild(groundSpray)
-        let flake = SKTexture(image: UIGraphicsImageRenderer(size: CGSize(width: 12, height: 12)).image { _ in
-            UIColor.white.withAlphaComponent(0.15).setFill()
-            UIBezierPath(ovalIn: CGRect(x: 0, y: 0, width: 12, height: 12)).fill()
-            UIColor.white.withAlphaComponent(0.8).setFill()
-            UIBezierPath(ovalIn: CGRect(x: 3, y: 3, width: 6, height: 6)).fill()
+        let flake = SKTexture(image: UIGraphicsImageRenderer(size: CGSize(width: 8, height: 8)).image { renderer in
+            renderer.cgContext.setShouldAntialias(false)
+            UIColor.white.withAlphaComponent(0.9).setFill()
+            renderer.cgContext.fill(CGRect(x: 1, y: 1, width: 6, height: 6))
         })
+        flake.filteringMode = .nearest
         for (emitter, scale, alpha, depth) in [
             (distantSnow, CGFloat(0.22), CGFloat(0.35), CGFloat(0)),
             (snow, CGFloat(0.48), CGFloat(0.72), CGFloat(1)),
@@ -137,7 +137,7 @@ private final class RainParticleScene: SKScene {
             emitter.particleAlphaRange = 0.18
             emitter.particleScale = scale
             emitter.particleScaleRange = scale * 0.65
-            emitter.particleRotationRange = .pi
+            emitter.particleRotationRange = 0
             emitter.particleAction = .repeatForever(.sequence([
                 .moveBy(x: 7 + scale * 10, y: 0, duration: 1.8),
                 .moveBy(x: -7 - scale * 10, y: 0, duration: 1.8)
@@ -281,46 +281,44 @@ private final class RainParticleScene: SKScene {
     private func layoutStars() {
         stars.removeAllChildren()
         guard let effect = effects, effect.starCount > 0 else { return }
-        let mask = effect.sky == .partlyCloudy ? PlanetSkyMask(asset: effect.backgroundAsset) : nil
+        let mask = PlanetSkyMask(asset: effect.backgroundAsset)
         // A deterministic distribution keeps stars in place during weather refreshes.
         for index in 0..<256 {
             if stars.children.count >= effect.starCount { break }
             let x = CGFloat((index * 73 + 19) % 257) / 257
             let topY = 0.07 + CGFloat((index * 97 + 31) % 251) / 251 * 0.51
-            if effect.sky == .partlyCloudy && !(mask?.isOpenSky(x: x, y: topY, viewport: size) ?? false) { continue }
+            if !(mask?.isOpenSky(x: x, y: topY, viewport: size) ?? false) { continue }
             let prominent = index % 7 == 0
-            let radius: CGFloat = prominent ? 2.4 : 0.9
-            let star: SKShapeNode
+            let pixel = max(1, size.width / 224)
+            let path = CGMutablePath()
             if prominent {
-                // Four soft points make the bright phase read as a sparkle, not a static dot.
-                let path = CGMutablePath()
-                for point in 0..<8 {
-                    let angle = CGFloat(point) * .pi / 4
-                    let length = point.isMultiple(of: 2) ? radius : radius * 0.22
-                    let position = CGPoint(x: cos(angle) * length, y: sin(angle) * length)
-                    if point == 0 { path.move(to: position) } else { path.addLine(to: position) }
-                }
-                path.closeSubpath()
-                star = SKShapeNode(path: path)
+                // Crisp pixel cross, animated by opacity instead of a blurred halo.
+                path.addRect(CGRect(x: -pixel, y: -3 * pixel, width: 2 * pixel, height: 6 * pixel))
+                path.addRect(CGRect(x: -3 * pixel, y: -pixel, width: 6 * pixel, height: 2 * pixel))
             } else {
-                star = SKShapeNode(circleOfRadius: radius)
+                path.addRect(CGRect(x: -pixel / 2, y: -pixel / 2, width: pixel, height: pixel))
             }
-            star.fillColor = UIColor(red: 0.91, green: 0.95, blue: 1, alpha: 1)
+            let star = SKShapeNode(path: path)
+            star.isAntialiased = false
+            star.fillColor = prominent ? UIColor(red: 1, green: 0.94, blue: 0.76, alpha: 1)
+                                       : UIColor(red: 0.77, green: 0.73, blue: 0.94, alpha: 1)
             star.strokeColor = .clear
-            star.glowWidth = prominent ? 2.0 : 0.5
-            star.position = CGPoint(x: x * size.width, y: (1 - topY) * size.height)
+            star.lineWidth = 0
+            star.glowWidth = 0
+            star.position = CGPoint(x: (x * size.width / pixel).rounded() * pixel,
+                                    y: ((1 - topY) * size.height / pixel).rounded() * pixel)
             let low: CGFloat = prominent ? 0.08 : 0.12
             let high: CGFloat = effect.sky == .partlyCloudy ? 0.85 : 1.0
             let duration = 0.55 + Double(index % 7) * 0.13
             star.alpha = low
-            star.setScale(0.7)
+            star.setScale(1)
             let brighten = SKAction.group([
                 .fadeAlpha(to: high, duration: duration),
-                .scale(to: prominent ? 1.25 : 1.0, duration: duration)
+                .scale(to: 1, duration: duration)
             ])
             let dim = SKAction.group([
                 .fadeAlpha(to: low, duration: duration * 1.5),
-                .scale(to: 0.7, duration: duration * 1.5)
+                .scale(to: 1, duration: duration * 1.5)
             ])
             brighten.timingMode = .easeInEaseOut
             dim.timingMode = .easeInEaseOut
@@ -336,36 +334,8 @@ private final class RainParticleScene: SKScene {
         guard particlesConfigured, size.width > 0, size.height > 0 else { return }
         atmosphere.removeAllChildren()
         layoutStars()
-        guard let effect = effects, let texture = cloudTexture else { return }
-        let cloudCount = effect.sky == .overcast ? 5 : effect.sky == .partlyCloudy ? 3 : 0
-        for index in 0..<cloudCount {
-            let node = SKSpriteNode(texture: texture)
-            node.color = effect.solarPhase == .night ? UIColor(red: 0.20, green: 0.29, blue: 0.44, alpha: 1) : (effect.sky == .overcast ? .gray : .white)
-            node.colorBlendFactor = 0.65
-            node.alpha = effect.solarPhase == .night ? 0.16 : (effect.sky == .overcast ? 0.14 : 0.12)
-            node.size = CGSize(width: size.width * 1.15, height: size.height * 0.22)
-            let y = size.height * (0.73 + CGFloat(index % 3) * 0.09)
-            let startX = size.width * CGFloat(index) / CGFloat(max(1, cloudCount))
-            node.position = CGPoint(x: startX, y: y)
-            let speed: CGFloat = 5 + windLevel.angle * 30
-            let endX = -node.size.width / 2
-            let resetX = size.width + node.size.width / 2
-            node.run(.sequence([
-                .moveTo(x: endX, duration: Double((startX - endX) / speed)),
-                .repeatForever(.sequence([.moveTo(x: resetX, duration: 0), .moveTo(x: endX, duration: Double((resetX - endX) / speed))]))
-            ]))
-            atmosphere.addChild(node)
-        }
-        if effect.sky == .sunny && effect.solarPhase == .day {
-            let glow = SKSpriteNode(texture: texture)
-            glow.position = CGPoint(x: size.width * 0.78, y: size.height * 0.88)
-            glow.size = CGSize(width: size.width * 0.8, height: size.width * 0.8)
-            glow.color = .systemYellow
-            glow.colorBlendFactor = 0.7
-            glow.alpha = 0.14
-            glow.run(.repeatForever(.sequence([.fadeAlpha(to: 0.08, duration: 4), .fadeAlpha(to: 0.14, duration: 4)])))
-            atmosphere.addChild(glow)
-        }
+        // Clouds belong to the fixed pixel plate. Keep SpriteKit precipitation,
+        // wind and twinkling stars, without the old soft cloud/glow overlays.
     }
 }
 

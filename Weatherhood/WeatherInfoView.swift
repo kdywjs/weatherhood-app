@@ -74,7 +74,7 @@ struct WeatherInfoView: View {
         }
         .padding(.vertical, 10)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(cardFill, in: RoundedRectangle(cornerRadius: 18))
+        .pixelPanel()
     }
 
     private func hourlyStrip(now: Date) -> some View {
@@ -165,7 +165,7 @@ struct WeatherInfoView: View {
         }
         .padding(.horizontal, 10)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(cardFill, in: RoundedRectangle(cornerRadius: 18))
+        .pixelPanel()
     }
 
     private func dateLabel(_ day: WeeklyWeather.Day) -> some View {
@@ -180,7 +180,7 @@ struct WeatherInfoView: View {
 
     private func icon(_ effects: WeatherEffectConfiguration?) -> some View {
         let symbol = effects?.symbol ?? "questionmark"
-        return Image(systemName: symbol == "questionmark" ? "minus" : symbol)
+        return PixelIcon(name: symbol == "questionmark" ? "minus" : symbol, size: 24)
             .font(.body)
             .foregroundStyle(symbol == "sun.max" ? Color(red: 0.60, green: 0.38, blue: 0.10) : slate)
             .frame(minWidth: 24)
@@ -196,8 +196,8 @@ struct WeatherInfoView: View {
                 let fill = min(width, max(4, width * (high - low) / span))
                 let offset = min(width - fill, width * (low - minimum) / span)
                 ZStack(alignment: .leading) {
-                    Capsule().fill(slate.opacity(0.24))
-                    Capsule().fill(slate.opacity(0.8)).frame(width: fill).offset(x: offset)
+                    Rectangle().fill(slate.opacity(0.24))
+                    Rectangle().fill(slate.opacity(0.8)).frame(width: fill).offset(x: offset)
                 }
             }
         }.frame(minWidth: 44, maxWidth: 108, maxHeight: 5).accessibilityHidden(true)

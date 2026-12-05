@@ -137,7 +137,7 @@ struct MainWeatherView: View {
                     y: min(maxY, max(minY, origin.y + developerDrag.height))
                 )
                 developerMenu
-                    .frame(width: min(effectPreview ? 280 : 160, max(0, geometry.size.width - 24)))
+                    .frame(width: min(effectPreview ? 188 : 124, max(0, geometry.size.width - 24)))
                     .fixedSize(horizontal: false, vertical: true)
                     .onGeometryChange(for: CGSize.self) { $0.size } action: { developerButtonSize = $0 }
                     .position(center)
@@ -195,6 +195,7 @@ struct MainWeatherView: View {
                     let asset = effects.artwork(for: sun.lighting)
                     Image(asset)
                         .resizable()
+                        .interpolation(.none)
                         .frame(width: 852 * scale, height: 1846 * scale)
                         .overlay { SkyLightWash(lighting: sun.lighting, effects: effects) }
                         .offset(x: -548 * scale, y: 0)
@@ -289,6 +290,7 @@ struct MainWeatherView: View {
             if let value = ProcessInfo.processInfo.environment["WEATHERHOOD_DESIGN_PRESET"],
                let preset = WeatherDesignPreset(rawValue: value) { selectDesign(preset) }
             if ProcessInfo.processInfo.environment["WEATHERHOOD_CHARACTER_SPEECH"] == "1" { speakCharacter() }
+            if ProcessInfo.processInfo.environment["WEATHERHOOD_SHOW_TIMELINE"] == "1" { setTimeline(true) }
             if ProcessInfo.processInfo.environment["WEATHERHOOD_DEVELOPER_SETTINGS"] == "1" {
                 showsDeveloperSettings = true
             }
@@ -344,17 +346,21 @@ struct MainWeatherView: View {
 
     private var developerMenu: some View {
             VStack(spacing: 2) {
-                Label(effectPreview ? "개발자 모드 · 테스트 중" : "개발자 모드", systemImage: "slider.horizontal.3")
+                Label(effectPreview ? "개발자 모드 · 테스트" : "개발자 모드", systemImage: "slider.horizontal.3")
+                    .font(.custom(WeatherhoodTypography.pixelBoldName, size: 11, relativeTo: .caption2))
                 if effectPreview {
-                    Text("\(previewSolarPhase.title) · \(previewSky.rawValue) · \(developerValues.precipitationTitle) · 가안")
-                    Text(developerValues.manualEffects ? "수동: \(previewRain.rawValue) / \(previewWind.rawValue)" : "설정 데이터로 배경 연출 중")
+                    Text("\(previewSolarPhase.title) · \(displayedCondition)")
+                        .font(.custom(WeatherhoodTypography.pixelRegularName, size: 11, relativeTo: .caption2))
                 }
             }
-            .font(WeatherhoodTypography.font(.caption2, weight: .bold))
-            .foregroundStyle(WeatherTheme.ink)
-            .padding(.horizontal, 12)
+            .foregroundStyle(PixelPalette.ink)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 4)
             .frame(minHeight: 44)
-            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
+            .pixelPanel()
+            .accessibilityValue(effectPreview
+                ? "테스트 중. \(previewSolarPhase.title), \(displayedCondition). \(developerValues.manualEffects ? "수동 강도" : "설정 데이터로 배경 연출 중")"
+                : "실제 날씨 표시 중")
             .environment(\.colorScheme, .light)
             .contentShape(Rectangle())
             .popover(isPresented: $showsDeveloperMenu) {
@@ -402,11 +408,10 @@ struct MainWeatherView: View {
             let segment = (geometry.size.width - 6) / 2
             let position = segment * weeklyProgress
             ZStack(alignment: .leading) {
-                Capsule().fill(.ultraThinMaterial)
-                    .overlay { Capsule().fill(WeatherTheme.ink.opacity(0.43 * weeklyProgress)) }
-                    .padding(.vertical, 4)
-                Capsule()
-                    .fill(.white.opacity(0.88))
+                PixelPanel(step: 3).fill(PixelPalette.lavender)
+                    .overlay { PixelPanel(step: 3).stroke(PixelPalette.ink, lineWidth: 2) }.padding(.vertical, 4)
+                PixelPanel(step: 3)
+                    .fill(PixelPalette.cream)
                     .frame(width: segment, height: 30)
                     .offset(x: 3 + position)
                 HStack(spacing: 0) {
@@ -446,7 +451,7 @@ struct MainWeatherView: View {
     private func switchLabel(_ title: String, selected: Bool) -> some View {
             Text(title)
                 .font(WeatherhoodTypography.font(.footnote, weight: .bold))
-                .foregroundStyle(selected ? Color(red: 0.36, green: 0.18, blue: 0.85) : .white)
+                .foregroundStyle(selected ? PixelPalette.ink : PixelPalette.ink.opacity(0.75))
                 .frame(maxWidth: .infinity, minHeight: 44)
     }
 
@@ -464,8 +469,10 @@ struct MainWeatherView: View {
                                alignment: .center)
                     Spacer(minLength: 0)
                     Button { state.pause(); onProfile(scene, temperature, effectPreview, backgroundAsset) } label: {
-                        Image(systemName: "person.crop.circle")
-                            .font(.system(size: 28))
+                        PixelIcon(name: "person", size: 24)
+                            .foregroundStyle(PixelPalette.ink)
+                            .padding(8)
+                            .pixelPanel()
                             .frame(width: 52, height: 52)
                             .contentShape(Rectangle())
                     }
@@ -482,7 +489,7 @@ struct MainWeatherView: View {
                 .lineLimit(2)
                 .truncationMode(.head)
                 .multilineTextAlignment(.center)
-                .minimumScaleFactor(0.85)
+                .minimumScaleFactor(1)
                 .foregroundStyle(ink)
                 .frame(maxWidth: .infinity, minHeight: 44)
                 .contentShape(Rectangle())
@@ -512,14 +519,14 @@ struct MainWeatherView: View {
 
     private func character(height: CGFloat) -> some View {
         Button(action: speakCharacter) {
-            Image("PlanetCharacter")
+            Image("PixelPlanetCharacter")
                 .resizable()
+                .interpolation(.none)
                 .scaledToFit()
                 .frame(height: height)
                 .background(alignment: .bottom) {
-                    Ellipse().fill(.black.opacity(isNight ? 0.18 : 0.12))
+                    PixelPanel(step: 3).fill(PixelPalette.ink.opacity(isNight ? 0.22 : 0.15))
                         .frame(width: height * 0.43, height: 12)
-                        .blur(radius: 5)
                         .padding(.bottom, height * 0.025)
                 }
                 .contentShape(Rectangle())
@@ -545,16 +552,9 @@ struct MainWeatherView: View {
                     .frame(maxWidth: 280)
                     .background {
                         CharacterSpeechShape()
-                            .fill(LinearGradient(
-                                colors: [Color(red: 1, green: 0.99, blue: 0.95),
-                                         Color(red: 1, green: 0.94, blue: 0.85)],
-                                startPoint: .top, endPoint: .bottom))
-                            .overlay {
-                                CharacterSpeechShape()
-                                    .stroke(Color(red: 0.51, green: 0.37, blue: 0.69).opacity(0.22), lineWidth: 1.2)
-                            }
-                            .shadow(color: Color(red: 0.31, green: 0.19, blue: 0.46)
-                                .opacity(isNight ? 0.20 : 0.10), radius: 10, y: 5)
+                            .fill(PixelPalette.cream)
+                            .overlay { CharacterSpeechShape().stroke(PixelPalette.ink, lineWidth: 2) }
+                            .shadow(color: PixelPalette.ink.opacity(0.25), radius: 0, x: 0, y: 4)
                     }
                     // Anchor the whole bubble above the image; wrapping grows upward.
                     .visualEffect { content, geometry in
@@ -574,10 +574,8 @@ struct MainWeatherView: View {
             .padding(.top, 24)
             .offset(x: -12)
             Text(displayedCondition)
-                .font(.system(.title3, design: .rounded, weight: .heavy))
-                .foregroundStyle(LinearGradient(
-                    colors: WeatherHeadlinePalette(value: temperatureValue, effects: displayedEffects, isNight: isNight).colors,
-                    startPoint: .topLeading, endPoint: .bottomTrailing))
+                .font(WeatherhoodTypography.font(.title3, weight: .bold))
+                .foregroundStyle(PixelPalette.cream)
                 .modifier(WeatherHeadlineContrast())
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.top, 4)
@@ -594,7 +592,7 @@ struct MainWeatherView: View {
                 .font(WeatherhoodTypography.font(.caption))
                 .foregroundStyle(WeatherTheme.ink)
                 .padding(10)
-                .background(.white.opacity(0.88), in: RoundedRectangle(cornerRadius: 12))
+                .pixelPanel()
                 .padding(.top, 16)
             }
             if effectPreview && showsTestValues {
@@ -602,7 +600,7 @@ struct MainWeatherView: View {
                     .font(WeatherhoodTypography.font(.caption2))
                     .foregroundStyle(WeatherTheme.ink)
                     .padding(10)
-                    .background(.white.opacity(0.85), in: RoundedRectangle(cornerRadius: 12))
+                    .pixelPanel()
                     .padding(.top, 8)
             }
             Spacer(minLength: 0)
@@ -646,8 +644,7 @@ struct MainWeatherView: View {
         VStack(spacing: 0) {
             Button { setTimeline(!showsTimeline) } label: {
                 VStack(spacing: 3) {
-                    Image(systemName: showsTimeline ? "chevron.down" : "chevron.up")
-                        .font(.system(size: 17, weight: .semibold))
+                    PixelIcon(name: showsTimeline ? "chevron.down" : "chevron.up", size: 20)
                     if !showsTimeline {
                         Text("시간별 날씨")
                             .font(WeatherhoodTypography.font(.caption))
@@ -670,9 +667,9 @@ struct MainWeatherView: View {
         }
         .background {
             if showsTimeline {
-                UnevenRoundedRectangle(topLeadingRadius: 26, topTrailingRadius: 26)
+                PixelPanel(step: 5)
                     .fill(isNight ? Color(red: 0.16, green: 0.16, blue: 0.29) : Color(red: 1, green: 0.96, blue: 0.91))
-                    .shadow(color: .black.opacity(0.06), radius: 12, y: -3)
+                    .overlay { PixelPanel(step: 5).stroke(PixelPalette.ink, lineWidth: 2) }
                     .ignoresSafeArea(.container, edges: .bottom)
             }
         }
@@ -776,10 +773,10 @@ private struct SceneTimeRuler: View {
             let position = CGFloat(min(lastMinute, max(0, minute))) / CGFloat(lastMinute) * width
             VStack(spacing: 0) {
                 ZStack(alignment: .leading) {
-                    Capsule().fill(violet.opacity(0.7)).frame(height: 2)
-                    Circle().fill(violet)
-                        .overlay { Circle().strokeBorder(cream, lineWidth: 1.5) }
-                        .overlay { Circle().fill(yellow).frame(width: 6, height: 6) }
+                    Rectangle().fill(violet).frame(height: 3)
+                    PixelPanel(step: 3).fill(cream)
+                        .overlay { PixelPanel(step: 3).stroke(PixelPalette.ink, lineWidth: 2) }
+                        .overlay { Rectangle().fill(yellow).frame(width: 6, height: 6) }
                         .frame(width: 20, height: 20)
                         .offset(x: position - 10)
                 }
@@ -800,8 +797,7 @@ private struct SceneTimeRuler: View {
                         VStack(spacing: 3) {
                             Text("\(hour)시")
                                 .font(WeatherhoodTypography.font(.caption2, weight: minute / 60 == hour ? .bold : .regular))
-                            Image(systemName: slot?.effects.symbol ?? "minus")
-                                .font(.system(size: 15))
+                            PixelIcon(name: slot?.effects.symbol ?? "minus", size: 18)
                                 .frame(height: 18)
                             Text(WeatherClock.temperature(slot?.temperatureC))
                                 .font(WeatherhoodTypography.font(.caption2))
@@ -853,8 +849,7 @@ private struct WeatherHeadlineContrast: ViewModifier {
             .shadow(color: outline, radius: 0, x: 0.8, y: 0)
             .shadow(color: outline, radius: 0, x: 0, y: -0.8)
             .shadow(color: outline, radius: 0, x: 0, y: 0.8)
-            .shadow(color: .white.opacity(0.75), radius: 2)
-            .shadow(color: outline.opacity(0.45), radius: 3, y: 2)
+            .shadow(color: outline.opacity(0.6), radius: 0, x: 1, y: 2)
     }
 }
 
@@ -892,85 +887,32 @@ private struct CharacterTemperature: View {
     let effects: WeatherEffectConfiguration
     let isNight: Bool
 
-    private var wet: Bool { effects.precipitation == "rain" || effects.precipitation == "rain_snow" }
-    private var snowy: Bool { effects.precipitation == "snow" || effects.precipitation == "rain_snow" }
-    private var cold: Bool { (value ?? 10) <= 0 }
-    private var violet: Color { Color(red: 0.48, green: 0.29, blue: 0.73) }
-    private var colors: [Color] {
-        WeatherHeadlinePalette(value: value, effects: effects, isNight: isNight).colors
-    }
-    private var glyphs: some View {
-        Text(WeatherClock.temperature(value))
-            .font(.system(size: size, weight: .heavy, design: .rounded))
-            .monospacedDigit()
-            .lineLimit(1).minimumScaleFactor(0.6)
-    }
     var body: some View {
-        glyphs
-            .foregroundStyle(LinearGradient(colors: colors, startPoint: .topLeading, endPoint: .bottomTrailing))
-            .background {
-                glyphs.foregroundStyle(violet.opacity(0.65)).offset(x: 0, y: 2.5)
-            }
-            .overlay {
-                // Offset glyph masks form a narrow, rounded bevel instead of an outer glow.
-                glyphs.foregroundStyle(.white.opacity(0.55))
-                    .mask {
-                        glyphs.overlay {
-                            glyphs.offset(y: 1.5).blendMode(.destinationOut)
-                        }.compositingGroup()
-                    }
-            }
-            .overlay {
-                GeometryReader { geometry in
-                    if value != nil && (snowy || cold) {
-                        Canvas { context, bounds in
-                            for index in 0..<120 {
-                                let x = CGFloat((index * 47) % 127) / 127 * bounds.width
-                                let y = CGFloat((index * 31) % 101) / 101 * bounds.height
-                                let radius: CGFloat = snowy ? 1.4 : 0.7
-                                context.fill(Path(ellipseIn: CGRect(x: x, y: y, width: radius * 2, height: radius * 2)),
-                                             with: .color(.white.opacity(snowy ? 0.65 : 0.4)))
-                            }
-                        }.mask(glyphs)
-                    }
-                    if value != nil && wet {
-                        ForEach(0..<2) { index in
-                            Image(systemName: "drop.fill")
-                                .font(.system(size: size * (index == 0 ? 0.16 : 0.12)))
-                                .foregroundStyle(LinearGradient(colors: [.white, Color(red: 0.72, green: 0.82, blue: 0.98)], startPoint: .topLeading, endPoint: .bottomTrailing))
-                                .shadow(color: violet.opacity(0.35), radius: 1, y: 1)
-                                .position(x: geometry.size.width * (index == 0 ? 0.69 : 0.18),
-                                          y: geometry.size.height * (index == 0 ? 0.30 : 0.72))
-                        }
-                    }
-                }.allowsHitTesting(false).accessibilityHidden(true)
-            }
-            .modifier(WeatherHeadlineContrast())
-            .scaleEffect(x: 0.82, y: 1, anchor: .leading)
+        PixelTemperatureDigits(text: WeatherClock.temperature(value), height: size,
+                               color: WeatherHeadlinePalette(value: value, effects: effects, isNight: isNight).colors[0])
     }
 }
 
 
-/// One outline joins the rounded body and its soft, slightly curved tail.
+/// A stepped bubble and stepped tail share a single outline.
 private struct CharacterSpeechShape: Shape {
     func path(in rect: CGRect) -> Path {
-        let bottom = rect.maxY - 12
-        let radius = min(24, (rect.height - 12) / 2)
-        var path = Path()
-        path.move(to: CGPoint(x: rect.minX + radius, y: rect.minY))
-        path.addLine(to: CGPoint(x: rect.maxX - radius, y: rect.minY))
-        path.addQuadCurve(to: CGPoint(x: rect.maxX, y: rect.minY + radius), control: CGPoint(x: rect.maxX, y: rect.minY))
-        path.addLine(to: CGPoint(x: rect.maxX, y: bottom - radius))
-        path.addQuadCurve(to: CGPoint(x: rect.maxX - radius, y: bottom), control: CGPoint(x: rect.maxX, y: bottom))
-        path.addLine(to: CGPoint(x: rect.minX + rect.width * 0.60, y: bottom))
-        path.addQuadCurve(to: CGPoint(x: rect.minX + rect.width * 0.53, y: rect.maxY - 1), control: CGPoint(x: rect.minX + rect.width * 0.58, y: rect.maxY - 1))
-        path.addQuadCurve(to: CGPoint(x: rect.minX + rect.width * 0.50, y: bottom), control: CGPoint(x: rect.minX + rect.width * 0.52, y: rect.maxY - 1))
-        path.addLine(to: CGPoint(x: rect.minX + radius, y: bottom))
-        path.addQuadCurve(to: CGPoint(x: rect.minX, y: bottom - radius), control: CGPoint(x: rect.minX, y: bottom))
-        path.addLine(to: CGPoint(x: rect.minX, y: rect.minY + radius))
-        path.addQuadCurve(to: CGPoint(x: rect.minX + radius, y: rect.minY), control: CGPoint(x: rect.minX, y: rect.minY))
-        path.closeSubpath()
-        return path
+        let b = rect.maxY - 12, s: CGFloat = 5
+        let x = rect.minX, r = rect.maxX, y = rect.minY, m = rect.midX
+        var p = Path()
+        p.addLines([
+            CGPoint(x:x+2*s,y:y), CGPoint(x:r-2*s,y:y), CGPoint(x:r-2*s,y:y+s),
+            CGPoint(x:r-s,y:y+s), CGPoint(x:r-s,y:y+2*s), CGPoint(x:r,y:y+2*s),
+            CGPoint(x:r,y:b-2*s), CGPoint(x:r-s,y:b-2*s), CGPoint(x:r-s,y:b-s),
+            CGPoint(x:r-2*s,y:b-s), CGPoint(x:r-2*s,y:b), CGPoint(x:m+10,y:b),
+            CGPoint(x:m+10,y:b+6), CGPoint(x:m+5,y:b+6), CGPoint(x:m+5,y:b+12),
+            CGPoint(x:m-5,y:b+12), CGPoint(x:m-5,y:b+6), CGPoint(x:m-10,y:b+6),
+            CGPoint(x:m-10,y:b), CGPoint(x:x+2*s,y:b), CGPoint(x:x+2*s,y:b-s),
+            CGPoint(x:x+s,y:b-s), CGPoint(x:x+s,y:b-2*s), CGPoint(x:x,y:b-2*s),
+            CGPoint(x:x,y:y+2*s), CGPoint(x:x+s,y:y+2*s), CGPoint(x:x+s,y:y+s),
+            CGPoint(x:x+2*s,y:y+s)
+        ])
+        p.closeSubpath(); return p
     }
 }
 
