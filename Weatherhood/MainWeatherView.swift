@@ -85,12 +85,6 @@ struct MainWeatherView: View {
                                WeatherEffectConfiguration(skyCode: $0.sky, precipitationType: $0.precipitationType)
                            })
     }
-    private var weeklyBackgroundAsset: String {
-        var effects = weeklyPresentation.effects
-        effects.precipitation = "none"
-        return effects.artwork(for: sun.lighting)
-            .replacingOccurrences(of: "PixelPlanet", with: "WeeklyPlanet")
-    }
     // The thumb and forecast share a normalized position, regardless of screen width.
     private var weeklyProgress: CGFloat {
         min(1, max(0, (showsWeekly ? 1 : 0) + switcherDrag))
@@ -183,7 +177,7 @@ struct MainWeatherView: View {
                     .frame(width: backgroundGeometry.size.width, height: backgroundGeometry.size.height)
                     .clipped()
                     .overlay {
-                        if !reduceMotion && weeklyProgress < 1 {
+                        if !reduceMotion {
                             RainBackground(active: scenePhase == .active,
                                            rain: effectPreview ? previewRain : .moderate,
                                            wind: effectPreview ? previewWind : .light,
@@ -193,30 +187,6 @@ struct MainWeatherView: View {
                         }
                     }
                     .accessibilityHidden(true)
-                if weeklyProgress > 0 {
-                    // Same upper-right crop as the approved 300 × 652 slice of the 852 × 1846 home art.
-                    let size = backgroundGeometry.size
-                    let scale = max(size.width / 300, size.height / 652)
-                    let effects = weeklyPresentation.effects
-                    let asset = weeklyBackgroundAsset
-                    Image(asset)
-                        .resizable()
-                        .interpolation(.none)
-                        .frame(width: 852 * scale, height: 1846 * scale)
-                        .overlay { SkyLightWash(lighting: sun.lighting, effects: effects) }
-                        .offset(x: -548 * scale, y: 0)
-                        .frame(width: size.width, height: size.height, alignment: .topLeading)
-                        .clipped()
-                        .overlay {
-                            if !reduceMotion && (effects.rainFactor > 0 || effects.snowRate > 0) {
-                                RainBackground(active: scenePhase == .active, rain: .moderate, wind: .light,
-                                               effects: effects)
-                            }
-                        }
-                        .opacity(weeklyProgress)
-                        .allowsHitTesting(false)
-                        .accessibilityHidden(true)
-                }
             }
             .ignoresSafeArea()
         }
@@ -579,14 +549,19 @@ struct MainWeatherView: View {
             .accessibilityLabel("\(effectPreview ? "테스트 기온" : followsCurrentTime ? "최신 기온" : "선택 시간 기온") \(WeatherClock.temperature(temperatureValue))")
             .padding(.top, 24)
             .offset(x: -12)
-            Text(displayedCondition)
-                .font(WeatherhoodTypography.font(.title3, weight: .bold))
-                .foregroundStyle(PixelPalette.cream)
-                .modifier(WeatherHeadlineContrast())
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.top, 4)
-                .offset(x: -12)
-            .accessibilityLabel(displayedCondition)
+            HStack(spacing: 6) {
+                Text(displayedCondition)
+                if !effectPreview && selectedHour?.lightningExpected == true {
+                    Label("낙뢰 예상", systemImage: "bolt.fill")
+                }
+            }
+            .font(WeatherhoodTypography.font(.title3, weight: .bold))
+            .foregroundStyle(PixelPalette.cream)
+            .modifier(WeatherHeadlineContrast())
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.top, 4)
+            .offset(x: -12)
+            .accessibilityElement(children: .combine)
             if !effectPreview && (live.loading || live.todayError != nil) {
                 VStack(alignment: .leading, spacing: 6) {
                     if live.loading { ProgressView("날씨 불러오는 중") }

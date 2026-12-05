@@ -43,6 +43,13 @@ struct WeatherAPIChecks {
             precondition(WeatherClock.minute(hours[23]) == ((startHour + 23) % 24) * 60)
             precondition(WeatherClock.dateKey(hours[23]) == (startHour == 0 ? "2026-12-31" : "2027-01-01"))
         }
+        for (json, expected): (String, Bool?) in [
+            (#"{"lightningExpected":true}"#, true), (#"{"lightningExpected":false}"#, false),
+            (#"{"lightningExpected":null}"#, nil), ("{}", nil)
+        ] {
+            let hour = try JSONDecoder().decode(WeatherHour.self, from: Data(json.utf8))
+            precondition(hour.lightningExpected == expected)
+        }
         let today = try decode(fixture())
         func phase(_ minute: Int) -> SolarPhase { today.solarPhase(regionID: "A", selectedDate: "2026-11-29", minute: minute) }
         let boundaries: [(Int, SkyLighting)] = [
