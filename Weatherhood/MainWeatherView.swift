@@ -579,14 +579,19 @@ struct MainWeatherView: View {
             .accessibilityLabel("\(effectPreview ? "테스트 기온" : followsCurrentTime ? "최신 기온" : "선택 시간 기온") \(WeatherClock.temperature(temperatureValue))")
             .padding(.top, 24)
             .offset(x: -12)
-            Text(displayedCondition)
-                .font(WeatherhoodTypography.font(.title3, weight: .bold))
-                .foregroundStyle(PixelPalette.cream)
-                .modifier(WeatherHeadlineContrast())
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.top, 4)
-                .offset(x: -12)
-            .accessibilityLabel(displayedCondition)
+            HStack(spacing: 6) {
+                Text(displayedCondition)
+                if !effectPreview && selectedHour?.lightningExpected == true {
+                    Label("낙뢰 예상", systemImage: "bolt.fill")
+                }
+            }
+            .font(WeatherhoodTypography.font(.title3, weight: .bold))
+            .foregroundStyle(PixelPalette.cream)
+            .modifier(WeatherHeadlineContrast())
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.top, 4)
+            .offset(x: -12)
+            .accessibilityElement(children: .combine)
             if !effectPreview && (live.loading || live.todayError != nil) {
                 VStack(alignment: .leading, spacing: 6) {
                     if live.loading { ProgressView("날씨 불러오는 중") }
