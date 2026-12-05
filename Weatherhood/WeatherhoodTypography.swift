@@ -4,6 +4,7 @@ import UIKit
 
 /// Pixel display typography with a readable Korean text face for paragraphs and inputs.
 enum WeatherhoodTypography {
+    enum Family { case standard, weeklyPixel }
     enum Weight { case regular, bold }
     static let regularName = "LINESeedSansKR-Regular"
     static let boldName = "LINESeedSansKR-Bold"
@@ -18,7 +19,8 @@ enum WeatherhoodTypography {
         }
     }
 
-    static func font(_ style: Font.TextStyle = .body, weight: Weight = .regular) -> Font {
+    static func font(_ style: Font.TextStyle = .body, weight: Weight = .regular,
+                     family: Family = .standard) -> Font {
         let size: CGFloat
         switch style {
         case .largeTitle: size = 34
@@ -32,6 +34,10 @@ enum WeatherhoodTypography {
         case .caption: size = 12
         case .caption2: size = 11
         @unknown default: size = 17
+        }
+        if family == .weeklyPixel {
+            return .custom(weight == .bold ? pixelBoldName : pixelRegularName,
+                           size: style == .largeTitle ? 36 : max(12, size), relativeTo: style)
         }
         if isReadingStyle(style, weight: weight) {
             return .custom(regularName, size: size, relativeTo: style)

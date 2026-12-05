@@ -85,6 +85,12 @@ struct MainWeatherView: View {
                                WeatherEffectConfiguration(skyCode: $0.sky, precipitationType: $0.precipitationType)
                            })
     }
+    private var weeklyBackgroundAsset: String {
+        var effects = weeklyPresentation.effects
+        effects.precipitation = "none"
+        return effects.artwork(for: sun.lighting)
+            .replacingOccurrences(of: "PixelPlanet", with: "WeeklyPlanet")
+    }
     // The thumb and forecast share a normalized position, regardless of screen width.
     private var weeklyProgress: CGFloat {
         min(1, max(0, (showsWeekly ? 1 : 0) + switcherDrag))
@@ -110,7 +116,7 @@ struct MainWeatherView: View {
             .allowsHitTesting(!showsWeekly)
             .accessibilityHidden(showsWeekly)
             .overlay(alignment: .top) {
-                WeatherInfoView(live: live, presentation: weeklyPresentation, headerInk: ink, isPresented: showsWeekly,
+                WeatherInfoView(live: live, presentation: weeklyPresentation, isPresented: showsWeekly,
                                 chooseRegion: { showsRegionSearch = true }, close: closeWeekly)
                     .padding(.top, typeSize.isAccessibilitySize ? 116 : 64)
                     .offset(x: geometry.size.width * (1 - weeklyProgress))
@@ -192,7 +198,7 @@ struct MainWeatherView: View {
                     let size = backgroundGeometry.size
                     let scale = max(size.width / 300, size.height / 652)
                     let effects = weeklyPresentation.effects
-                    let asset = effects.artwork(for: sun.lighting)
+                    let asset = weeklyBackgroundAsset
                     Image(asset)
                         .resizable()
                         .interpolation(.none)
@@ -485,7 +491,7 @@ struct MainWeatherView: View {
     private var locationButton: some View {
         Button { state.pause(); showsRegionSearch = true } label: {
             Text(live.region?.shortName ?? live.region?.name ?? "지역 선택")
-                .font(WeatherhoodTypography.font(.caption, weight: .bold))
+                .font(WeatherhoodTypography.font(.caption, weight: .bold, family: showsWeekly ? .weeklyPixel : .standard))
                 .lineLimit(2)
                 .truncationMode(.head)
                 .multilineTextAlignment(.center)
