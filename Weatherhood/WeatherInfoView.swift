@@ -60,12 +60,16 @@ struct WeatherInfoView: View {
         VStack(alignment: .leading, spacing: 8) {
             Text("시간별 날씨").font(WeatherhoodTypography.font(.footnote, weight: .bold))
                 .padding(.horizontal, 14)
-            if let today = live.today {
+            if live.today != nil || live.tomorrow != nil {
                 TimelineView(.everyMinute) { context in
-                    hourlyStrip(today, currentMinute: WeatherClock.minute(context.date))
+                    hourlyStrip(now: context.date)
+                    if WeatherClock.minute(context.date) >= 60, let error = live.timelineError {
+                        status(error, title: "내일 시간별 예보", retryAt: live.timelineRetryAt)
+                    }
                 }
-            } else {
-                status(live.todayError, title: "시간별 예보", retryAt: live.todayRetryAt).padding(.horizontal, 14)
+            }
+            if live.today == nil {
+                status(live.todayError, title: "오늘 시간별 예보", retryAt: live.todayRetryAt).padding(.horizontal, 14)
             }
         }
         .padding(.vertical, 10)
@@ -73,34 +77,39 @@ struct WeatherInfoView: View {
         .background(cardFill, in: RoundedRectangle(cornerRadius: 18))
     }
 
-    private func hourlyStrip(_ today: TodayWeather, currentMinute: Int) -> some View {
-        let currentHour = currentMinute / 60
+    private func hourlyStrip(now: Date) -> some View {
+        let hours = WeatherClock.hourlyWindow(from: now)
         return ScrollViewReader { proxy in
             ScrollView(.horizontal) {
                 HStack(spacing: 2) {
-                    ForEach(0..<24, id: \.self) { hour in
-                        let minute = hour * 60
-                        let entry = today.hour(at: minute)
-                        let phase = today.solarPhase(regionID: today.region.id, selectedDate: live.date,
-                                                    minute: hour == currentHour ? currentMinute : minute)
+                    ForEach(hours.indices, id: \.self) { offset in
+                        let instant = hours[offset]
+                        let date = WeatherClock.dateKey(instant)
+                        let minute = WeatherClock.minute(instant)
+                        let hour = minute / 60
+                        let day: (any HourlyWeatherDay)? = date == live.today?.date ? live.today :
+                            (date == live.tomorrow?.date ? live.tomorrow : nil)
+                        let entry = day?.hour(at: minute)
+                        let phase = day?.solarPhase(regionID: live.region?.id ?? "", selectedDate: date,
+                                                    minute: offset == 0 ? WeatherClock.minute(now) : minute) ?? .unknown
                         let condition = WeatherEffectConfiguration(skyCode: entry?.sky,
                                                                    precipitationType: entry?.precipitationType,
                                                                    solarPhase: phase)
                         VStack(spacing: 5) {
-                            Text(hour == currentHour ? "지금" : "\(hour)시")
-                                .font(WeatherhoodTypography.font(.caption, weight: hour == currentHour ? .bold : .regular))
+                            Text(offset == 0 ? "지금" : (hour == 0 ? "내일 0시" : "\(hour)시"))
+                                .font(WeatherhoodTypography.font(.caption, weight: offset == 0 ? .bold : .regular))
                             icon(condition)
                             Text(WeatherClock.temperature(entry?.temperatureC))
                                 .font(WeatherhoodTypography.font(.callout, weight: .bold))
                         }
                         .frame(width: hourWidth)
                         .accessibilityElement(children: .combine)
-                        .id(hour)
+                        .id(offset)
                     }
                 }.padding(.horizontal, 6)
             }.scrollIndicators(.hidden)
             .onChange(of: isPresented, initial: true) { _, visible in
-                if visible { proxy.scrollTo(currentHour, anchor: .leading) }
+                if visible { proxy.scrollTo(0, anchor: .leading) }
             }
         }
     }
