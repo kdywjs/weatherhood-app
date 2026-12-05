@@ -13,6 +13,8 @@ struct WeatherInfoView: View {
     @Environment(\.scenePhase) private var scenePhase
     @ScaledMetric(relativeTo: .caption) private var hourWidth = 56.0
 
+    @ScaledMetric(relativeTo: .footnote) private var forecastColumn = 36.0
+
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
@@ -21,7 +23,7 @@ struct WeatherInfoView: View {
                         Button(action: chooseRegion) {
                             HStack(spacing: 4) {
                                 Text(live.region?.displayAddress ?? live.region?.name ?? "지역 선택")
-                                Image(systemName: "chevron.down").imageScale(.small)
+                                PixelIcon(name: "chevron.down", size: 12)
                             }
                             .frame(minHeight: 32)
                         }
@@ -56,7 +58,7 @@ struct WeatherInfoView: View {
         .font(WeatherhoodTypography.font(.callout, family: .weeklyPixel))
         .accessibilityAction(named: "주간 날씨 닫기", close)
         .sheet(item: $detail) { selection in
-            DailyWeatherDetail(selection: selection)
+            DailyWeatherDetail(selection: selection, live: live)
                 .presentationDragIndicator(.visible)
         }
         .onChange(of: live.region?.id) { detail = nil }
@@ -139,46 +141,48 @@ struct WeatherInfoView: View {
                 let days = weekly.daily.sorted { $0.date < $1.date }
                 let minimum = days.compactMap(\.temperatureMinC).min()
                 let maximum = days.compactMap(\.temperatureMaxC).max()
-                Grid(alignment: .center, horizontalSpacing: 6, verticalSpacing: 0) {
+                VStack(spacing: 0) {
                     if !typeSize.isAccessibilitySize {
-                        GridRow {
-                            Text("날짜").gridColumnAlignment(.leading)
-                            Text("오전")
-                            Text("오후")
-                            Text("최저")
-                            Color.clear.frame(height: 1)
-                            Text("최고")
+                        HStack(spacing: 4) {
+                            Text("날짜").frame(maxWidth: .infinity, alignment: .leading)
+                            Text("오전").frame(width: forecastColumn)
+                            Text("오후").frame(width: forecastColumn)
+                            Text("최저").frame(width: forecastColumn)
+                            Color.clear.frame(maxWidth: .infinity).frame(height: 1)
+                            Text("최고").frame(width: forecastColumn)
                         }
                         .font(WeatherhoodTypography.font(.caption2, family: .weeklyPixel))
                         .frame(minHeight: 36)
-                        Rectangle().fill(WeeklyPixel.tile).frame(height: 2).gridCellUnsizedAxes(.horizontal)
                     }
                     ForEach(days) { day in
-                        if day.id != days.first?.id { Rectangle().fill(WeeklyPixel.tile).frame(height: 2).gridCellUnsizedAxes(.horizontal) }
-                        Group {
-                            if typeSize.isAccessibilitySize {
-                                VStack(alignment: .leading, spacing: 6) {
-                                    dateLabel(day)
-                                    Text("오전 \(day.morning?.effects.title ?? "정보 없음") · 오후 \(day.afternoon?.effects.title ?? "정보 없음")")
-                                    Text("최저 \(WeatherClock.temperature(day.temperatureMinC)) · 최고 \(WeatherClock.temperature(day.temperatureMaxC))")
-                                }.frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 8)
-                            } else {
-                                GridRow {
-                                    dateLabel(day).frame(maxWidth: .infinity, alignment: .leading)
-                                    icon(day.morning?.effects).frame(minWidth: 34).accessibilityLabel("오전 \(day.morning?.effects.title ?? "정보 없음")")
-                                    icon(day.afternoon?.effects).frame(minWidth: 34).accessibilityLabel("오후 \(day.afternoon?.effects.title ?? "정보 없음")")
-                                    Text(WeatherClock.temperature(day.temperatureMinC)).frame(minWidth: 32)
-                                    range(day, minimum: minimum, maximum: maximum)
-                                    Text(WeatherClock.temperature(day.temperatureMaxC))
-                                        .font(WeatherhoodTypography.font(.callout, weight: .bold, family: .weeklyPixel)).frame(minWidth: 32)
+                        Rectangle().fill(WeeklyPixel.tile).frame(height: 2)
+                        Button {
+                            detail = DayDetailSelection(day: day, days: days, region: weekly.region)
+                        } label: {
+                            Group {
+                                if typeSize.isAccessibilitySize {
+                                    VStack(alignment: .leading, spacing: 6) {
+                                        dateLabel(day)
+                                        Text("오전 \(day.morning?.effects.title ?? "정보 없음") · 오후 \(day.afternoon?.effects.title ?? "정보 없음")")
+                                        Text("최저 \(WeatherClock.temperature(day.temperatureMinC)) · 최고 \(WeatherClock.temperature(day.temperatureMaxC))")
+                                    }.frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 8)
+                                } else {
+                                    HStack(spacing: 4) {
+                                        dateLabel(day).frame(maxWidth: .infinity, alignment: .leading)
+                                        icon(day.morning?.effects).frame(width: forecastColumn)
+                                        icon(day.afternoon?.effects).frame(width: forecastColumn)
+                                        Text(WeatherClock.temperature(day.temperatureMinC)).frame(width: forecastColumn)
+                                        range(day, minimum: minimum, maximum: maximum).frame(maxWidth: .infinity)
+                                        Text(WeatherClock.temperature(day.temperatureMaxC))
+                                            .font(WeatherhoodTypography.font(.callout, weight: .bold, family: .weeklyPixel))
+                                            .frame(width: forecastColumn)
+                                    }.frame(minHeight: 53)
                                 }
-                                .frame(minHeight: 53)
                             }
+                            .contentShape(Rectangle())
                         }
-                        .contentShape(Rectangle())
-                        .onTapGesture { detail = DayDetailSelection(day: day, days: days, region: weekly.region.name) }
-                        .accessibilityElement(children: .combine)
-                        .accessibilityAddTraits(.isButton)
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("\(day.date), 오전 \(day.morning?.effects.title ?? "정보 없음"), 오후 \(day.afternoon?.effects.title ?? "정보 없음"), 최저 \(WeatherClock.temperature(day.temperatureMinC)), 최고 \(WeatherClock.temperature(day.temperatureMaxC))")
                         .accessibilityHint("이 날짜의 상세 날씨 열기")
                         .accessibilityIdentifier("weekly-day-" + day.date)
                     }
@@ -275,7 +279,7 @@ struct WeeklyPixelPanel: Shape {
     }
 }
 
-private extension View {
+extension View {
     func weeklyPixelPanel(fill: Color) -> some View {
         self.background(WeeklyPixelPanel().fill(fill))
             .overlay(WeeklyPixelPanel().stroke(WeeklyPixel.ink, lineWidth: 2))
@@ -311,13 +315,14 @@ private enum WeeklyForecastSprite: Int {
             .offset(x: CGFloat(-index * 32), y: CGFloat(-rawValue * 32))
             .frame(width: 32, height: 32, alignment: .topLeading)
             .clipped()
+            .contentShape(Rectangle())
     }
 }
 
 private struct DayDetailSelection: Identifiable {
     let day: WeeklyWeather.Day
     let days: [WeeklyWeather.Day]
-    let region: String
+    let region: WeatherRegion
     var id: String { day.date }
 }
 
@@ -344,6 +349,7 @@ private enum DetailMetric: String, CaseIterable {
 
 private struct DailyWeatherDetail: View {
     let selection: DayDetailSelection
+    @ObservedObject var live: LiveWeatherStore
     @State private var day: WeeklyWeather.Day
     @State private var hour: Int?
     @State private var preferredMetric: DetailMetric = .rain
@@ -363,7 +369,8 @@ private struct DailyWeatherDetail: View {
 
     @Environment(\.dismiss) private var dismiss
 
-    init(selection: DayDetailSelection) {
+    init(selection: DayDetailSelection, live: LiveWeatherStore) {
+        self.live = live
         self.selection = selection
         _day = State(initialValue: selection.day)
     }
@@ -382,12 +389,16 @@ private struct DailyWeatherDetail: View {
             VStack(alignment: .leading, spacing: 20) {
                 HStack {
                     VStack(alignment: .leading, spacing: 6) {
-                        Text(selection.region).font(WeatherhoodTypography.font(.caption, family: .weeklyPixel))
+                        Text(selection.region.name).font(WeatherhoodTypography.font(.caption, family: .weeklyPixel))
                         Text("상세 날씨").font(WeatherhoodTypography.font(.title, weight: .bold, family: .weeklyPixel))
                     }
                     Spacer()
                     Button { dismiss() } label: {
-                        Image(systemName: "xmark").frame(width: 44, height: 44)
+                        PixelIcon(name: "xmark", size: 18)
+                            .frame(width: 32, height: 32)
+                            .background(WeeklyPixelPanel().fill(WeeklyPixel.tile))
+                            .frame(width: 44, height: 44)
+                            .contentShape(Rectangle())
                     }
                     .accessibilityLabel("닫기")
                 }
@@ -435,12 +446,13 @@ private struct DailyWeatherDetail: View {
                                 LineMark(x: .value("시각", index), y: .value(metric.rawValue, values[index]))
                                     .interpolationMethod(.stepCenter)
                                     .foregroundStyle(WeeklyPixel.accent)
-                                    .lineStyle(.init(lineWidth: 3))
+                                    .lineStyle(.init(lineWidth: 3, lineCap: .butt, lineJoin: .miter))
                             }
                         }
                         if let hour, values.indices.contains(hour) {
                             RuleMark(x: .value("선택한 시각", hour))
-                                .foregroundStyle(WeeklyPixel.accent.opacity(0.45))
+                                .lineStyle(.init(lineWidth: 2, lineCap: .butt, dash: [4, 2]))
+                                .foregroundStyle(WeeklyPixel.accent)
                                 .annotation(position: .overlay, alignment: .top, spacing: 0,
                                             overflowResolution: .init(x: .fit(to: .chart), y: .disabled)) {
                                     Text(reading(at: hour))
@@ -452,7 +464,7 @@ private struct DailyWeatherDetail: View {
                                         .allowsHitTesting(false)
                                 }
                             PointMark(x: .value("시각", hour), y: .value(metric.rawValue, values[hour]))
-                                .symbol(.square).foregroundStyle(WeeklyPixel.ink)
+                                .symbol(.square).symbolSize(36).foregroundStyle(WeeklyPixel.ink)
                         }
                     }
                     .chartXScale(domain: 0...23)
@@ -470,7 +482,21 @@ private struct DailyWeatherDetail: View {
                     }
                     .chartXAxis {
                         AxisMarks(values: [0, 6, 12, 18, 23]) { value in
-                            AxisValueLabel { if let h = value.as(Int.self) { Text("\(h)시") } }
+                            AxisTick(length: 3, stroke: StrokeStyle(lineWidth: 2))
+                            AxisValueLabel {
+                                if let h = value.as(Int.self) { axisLabel("\(h)시") }
+                            }
+                        }
+                    }
+                    .chartYAxis {
+                        AxisMarks(position: .trailing, values: .automatic(desiredCount: 4)) { value in
+                            AxisGridLine(stroke: StrokeStyle(lineWidth: 1, lineCap: .butt, dash: [3, 3]))
+                                .foregroundStyle(WeeklyPixel.tile)
+                            AxisValueLabel {
+                                if let number = value.as(Double.self) {
+                                    axisLabel("\(number.formatted())\(metric.unit)")
+                                }
+                            }
                         }
                     }
                     .frame(height: 160)
@@ -485,6 +511,9 @@ private struct DailyWeatherDetail: View {
                 }
                 .padding(16)
                 .weeklyPixelPanel(fill: .white)
+
+                DailyWeatherWidgets(live: live, regionID: selection.region.id, date: day.date)
+                    .id(day.id)
             }.padding(18).padding(.top, 12)
         }
         .background(WeeklyPixel.paper)
@@ -492,6 +521,12 @@ private struct DailyWeatherDetail: View {
         .preferredColorScheme(.light)
         .font(WeatherhoodTypography.font(.callout, family: .weeklyPixel))
         .buttonStyle(.plain)
+    }
+
+    private func axisLabel(_ label: String) -> some View {
+        Text(label)
+            .font(WeatherhoodTypography.font(.caption2, family: .weeklyPixel))
+            .foregroundStyle(WeeklyPixel.ink)
     }
 
     private var chartTitle: some View {
@@ -525,38 +560,46 @@ private struct DailyWeatherDetail: View {
     }
 
     private var datePicker: some View {
-        ScrollViewReader { proxy in
-            ScrollView(.horizontal) {
-                HStack(spacing: 6) {
-                    ForEach(selection.days) { option in
-                        Button {
-                            day = option
-                            hour = nil
-                        } label: {
-                            VStack(spacing: 2) {
-                                Text(dateLabel(option.date, format: "E")).font(WeatherhoodTypography.font(.caption, family: .weeklyPixel))
-                                Text(dateLabel(option.date, format: "d"))
-                                    .font(WeatherhoodTypography.font(.footnote, weight: .bold, family: .weeklyPixel))
-                            }
-                            .padding(4).frame(minWidth: 36)
-                            .background(option.id == day.id ? WeeklyPixel.highlight : WeeklyPixel.tile)
-                            .frame(minWidth: 44, minHeight: 44)
-                            .contentShape(Rectangle())
-                        }
-                        .accessibilityLabel(dateLabel(option.date, format: "M월 d일 EEEE"))
-                        .accessibilityAddTraits(option.id == day.id ? .isSelected : [])
-                        .id(option.id)
-                    }
-                }
+        ViewThatFits(in: .horizontal) {
+            dateButtons.fixedSize(horizontal: true, vertical: false)
+            ScrollViewReader { proxy in
+                ScrollView(.horizontal) { dateButtons }
+                    .scrollIndicators(.hidden)
+                    .onAppear { proxy.scrollTo(day.id, anchor: .center) }
             }
-            .scrollIndicators(.hidden)
-            .onAppear { proxy.scrollTo(day.id, anchor: .center) }
+        }
+    }
+
+    private var dateButtons: some View {
+        HStack(spacing: 0) {
+            ForEach(selection.days) { option in
+                Button {
+                    day = option
+                    hour = nil
+                } label: {
+                    VStack(spacing: 2) {
+                        Text(dateLabel(option.date, format: "E"))
+                            .font(WeatherhoodTypography.font(.caption, family: .weeklyPixel))
+                        Text(dateLabel(option.date, format: "d"))
+                            .font(WeatherhoodTypography.font(.footnote, weight: .bold, family: .weeklyPixel))
+                    }
+                    .padding(4)
+                    .frame(minWidth: 36)
+                    .background(option.id == day.id ? WeeklyPixel.highlight : WeeklyPixel.tile)
+                    .frame(minWidth: 44, minHeight: 44)
+                    .padding(.horizontal, 3)
+                    .contentShape(Rectangle())
+                }
+                .accessibilityLabel(dateLabel(option.date, format: "M월 d일 EEEE"))
+                .accessibilityAddTraits(option.id == day.id ? .isSelected : [])
+                .id(option.id)
+            }
         }
     }
 
     private func period(_ title: String, _ half: WeeklyWeather.HalfDay?) -> some View {
         HStack(spacing: 6) {
-            WeeklyForecastSprite(half?.effects).frame(0).accessibilityHidden(true)
+            WeeklyForecastSprite(half?.effects).frame(0).allowsHitTesting(false).accessibilityHidden(true)
             VStack(alignment: .leading) {
                 Text(title).font(WeatherhoodTypography.font(.caption, family: .weeklyPixel))
                 Text(half?.effects.title ?? "정보 없음")
