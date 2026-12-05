@@ -1,6 +1,6 @@
 # Weatherhood iOS
 
-Swift 6·SwiftUI·SpriteKit 기반 iOS 17+ 앱이다. 외부 패키지는 사용하지 않는다. LINE Seed KR Regular/Bold를 번들에서 등록하며 시스템 UI와 SF Symbols는 OS 서체를 사용한다.
+Swift 6·SwiftUI·SpriteKit 기반 iOS 17+ 앱이다. 외부 패키지는 사용하지 않는다. Galmuri11과 LINE Seed KR Regular/Bold를 역할별로 번들에서 등록하며 시스템 UI와 SF Symbols는 OS 서체를 사용한다.
 
 기능 원본: [날씨 표현](https://github.com/kdywjs/weatherhood-specs/blob/main/specs/weather-presentation/requirements.md), [주간 날씨](https://github.com/kdywjs/weatherhood-specs/blob/main/specs/weather-information/requirements.md). 계약: [오늘 날씨](https://github.com/kdywjs/weatherhood-specs/blob/main/contracts/today-weather-api.md), [주간 날씨](https://github.com/kdywjs/weatherhood-specs/blob/main/contracts/weekly-weather-api.md), [지역](https://github.com/kdywjs/weatherhood-specs/blob/main/contracts/region-api.md).
 
@@ -97,3 +97,7 @@ xcrun swiftc -swift-version 6 Weatherhood/WeatherAPI.swift Weatherhood/Character
 ```
 
 통합 Testing 및 기기용 Release(WEATHERHOOD_TESTING) 빌드를 통과했다. 추가 요청으로 패널을 48pt 낮추고 `지금으로` 버튼을 제거했으며 닫을 때 열기 전 시각을 복원한다(현재 추적 상태였다면 현재 시각). 추가 변경 후 Testing 빌드도 통과했다.
+
+## 픽셀 디자인 통합 검증
+
+실행 방법과 자산 생성기는 [픽셀 디자인 검증](DesignReference/pixel-weather/README.md)을 참조한다. 기획 원본은 specs의 날씨 표현·캐릭터 대화·타이포그래피 문서다. 최신 dev의 24시간 예보·태양 조명·API 계약은 유지한다.

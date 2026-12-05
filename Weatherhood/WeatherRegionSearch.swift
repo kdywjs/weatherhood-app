@@ -33,7 +33,7 @@ struct WeatherRegionSearch: View {
                         .autocorrectionDisabled()
                         .focused($searchFocused)
                     Text(requiresSelection ? "시작하려면 현재 위치를 확인하거나 지역을 검색해 선택해 주세요. 선택한 지역은 다음 실행에도 유지돼요." : "날씨를 볼 지역을 선택해 주세요.")
-                        .font(WeatherhoodTypography.font(.footnote)).foregroundStyle(.secondary)
+                        .font(WeatherhoodTypography.font(.subheadline)).foregroundStyle(.secondary)
                 }
                 if loading { ProgressView("지역 검색 중") }
                 if let error {
@@ -60,6 +60,9 @@ struct WeatherRegionSearch: View {
                 }
             }
             .font(WeatherhoodTypography.font(.body))
+            .scrollContentBackground(.hidden)
+            .background(PixelPalette.cream)
+            .tint(PixelPalette.violet)
             .navigationTitle("지역 선택")
             .toolbar {
                 if !requiresSelection {

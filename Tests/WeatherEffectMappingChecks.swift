@@ -74,7 +74,10 @@ struct WeatherEffectMappingChecks {
                 let dry = WeatherEffectConfiguration(sky: sky, solarPhase: phase)
                 for precipitation in ["rain", "snow", "rain_snow", "null"] {
                     let wet = WeatherEffectConfiguration(sky: sky, solarPhase: phase, precipitation: precipitation)
-                    precondition(wet.backgroundAsset == dry.backgroundAsset, "Precipitation stays in SpriteKit")
+                    let suffix = ["rain": "Rain", "snow": "Snow", "rain_snow": "Mixed"][precipitation]
+                    if let suffix {
+                        precondition(wet.backgroundAsset == (phase == .night ? "PixelPlanetNight" : "PixelPlanetDay") + suffix)
+                    } else { precondition(wet.backgroundAsset == dry.backgroundAsset) }
                     precondition(wet.starCount == 0, "No stars in precipitation or unknown precipitation")
                 }
                 if phase != .night || sky == .unknown || sky == .overcast {
@@ -84,9 +87,9 @@ struct WeatherEffectMappingChecks {
                 if phase == .night && sky == .partlyCloudy { precondition(dry.starCount == 22) }
             }
         }
-        precondition(WeatherEffectConfiguration(sky: .sunny, solarPhase: .day).backgroundAsset == "PlanetDayClear")
-        precondition(WeatherEffectConfiguration(sky: .overcast, solarPhase: .night).backgroundAsset == "PlanetNightOvercast")
-        print("PASS: planet background independent of precipitation; stars limited to known dry clear/partly cloudy nights")
+        precondition(WeatherEffectConfiguration(sky: .sunny, solarPhase: .day).backgroundAsset == "PixelPlanetDayClear")
+        precondition(WeatherEffectConfiguration(sky: .overcast, solarPhase: .night).backgroundAsset == "PixelPlanetNightOvercast")
+        print("PASS: twelve pixel backgrounds; stars limited to known dry clear/partly cloudy nights")
         print("PASS: precipitation grouping, boundaries, ranges, periods, missing data, manual override and excluded effects")
     }
 }
