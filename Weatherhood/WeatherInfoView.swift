@@ -345,8 +345,22 @@ private enum DetailMetric: String, CaseIterable {
 private struct DailyWeatherDetail: View {
     let selection: DayDetailSelection
     @State private var day: WeeklyWeather.Day
-    @State private var hour: Int? = 16
-    @State private var metric: DetailMetric = .rain
+    @State private var hour: Int?
+    @State private var preferredMetric: DetailMetric = .rain
+
+    private var hasRainForecast: Bool {
+        [day.morning, day.afternoon].contains { period in
+            switch period?.effects.precipitation {
+            case "rain", "rain_snow": true
+            default: false
+            }
+        }
+    }
+
+    private var metric: DetailMetric {
+        preferredMetric == .rain && !hasRainForecast ? .temperature : preferredMetric
+    }
+
     @Environment(\.dismiss) private var dismiss
 
     init(selection: DayDetailSelection) {
@@ -394,31 +408,24 @@ private struct DailyWeatherDetail: View {
                 .weeklyPixelPanel(fill: WeeklyPixel.ink)
 
                 VStack(alignment: .leading, spacing: 12) {
-                    Text("시간별 예보 · 예시")
-                        .font(WeatherhoodTypography.font(.headline, weight: .bold, family: .weeklyPixel))
-                    let rain = DetailMetric.rain.samples
-                    if let first = rain.firstIndex(where: { $0 > 0 }),
-                       let last = rain.lastIndex(where: { $0 > 0 }) {
-                        Text("강수 \(first)~\(last + 1)시 · 총 \(rain.reduce(0, +).formatted()) mm")
-                            .font(WeatherhoodTypography.font(.callout, weight: .bold, family: .weeklyPixel))
-                    }
-                    HStack(spacing: 4) {
-                        ForEach(DetailMetric.allCases, id: \.self) { option in
-                            Button {
-                                metric = option
-                            } label: {
-                                Text(option.rawValue)
-                                    .frame(maxWidth: .infinity, minHeight: 44)
-                                    .background(metric == option ? WeeklyPixel.highlight : WeeklyPixel.tile)
-                            }
-                            .accessibilityAddTraits(metric == option ? .isSelected : [])
+                    ViewThatFits(in: .horizontal) {
+                        HStack {
+                            chartTitle.fixedSize()
+                            Spacer(minLength: 8)
+                            metricButtons.fixedSize()
+                        }
+                        VStack(alignment: .leading, spacing: 0) {
+                            chartTitle
+                            metricButtons.frame(maxWidth: .infinity, alignment: .trailing)
                         }
                     }
-                    let selected = min(23, max(0, hour ?? 16))
+                    let rain = DetailMetric.rain.samples
+                    if hasRainForecast, let first = rain.firstIndex(where: { $0 > 0 }),
+                       let last = rain.lastIndex(where: { $0 > 0 }) {
+                        Text("강수 \(first)~\(last + 1)시 · 총 \(rain.reduce(0, +).formatted()) mm")
+                            .font(WeatherhoodTypography.font(.caption, weight: .bold, family: .weeklyPixel))
+                    }
                     let values = metric.samples
-                    let reading = "\(values[selected].formatted()) \(metric.unit)"
-                    Text(metric == .rain ? "\(selected)~\(selected + 1)시   \(reading)" : "\(selected)시   \(reading)")
-                        .font(WeatherhoodTypography.font(.title2, weight: .bold, family: .weeklyPixel))
                     Chart {
                         ForEach(values.indices, id: \.self) { index in
                             if metric == .rain {
@@ -431,27 +438,50 @@ private struct DailyWeatherDetail: View {
                                     .lineStyle(.init(lineWidth: 3))
                             }
                         }
-                        RuleMark(x: .value("선택한 시각", selected))
-                            .foregroundStyle(WeeklyPixel.accent.opacity(0.4))
-                        PointMark(x: .value("시각", selected), y: .value(metric.rawValue, values[selected]))
-                            .symbol(.square).foregroundStyle(WeeklyPixel.ink)
+                        if let hour, values.indices.contains(hour) {
+                            RuleMark(x: .value("선택한 시각", hour))
+                                .foregroundStyle(WeeklyPixel.accent.opacity(0.45))
+                                .annotation(position: .overlay, alignment: .top, spacing: 0,
+                                            overflowResolution: .init(x: .fit(to: .chart), y: .disabled)) {
+                                    Text(reading(at: hour))
+                                        .font(WeatherhoodTypography.font(.caption, weight: .bold, family: .weeklyPixel))
+                                        .fixedSize()
+                                        .padding(.horizontal, 7).padding(.vertical, 4)
+                                        .foregroundStyle(.white)
+                                        .background(WeeklyPixelPanel().fill(WeeklyPixel.ink))
+                                        .allowsHitTesting(false)
+                                }
+                            PointMark(x: .value("시각", hour), y: .value(metric.rawValue, values[hour]))
+                                .symbol(.square).foregroundStyle(WeeklyPixel.ink)
+                        }
                     }
                     .chartXScale(domain: 0...23)
                     .chartXSelection(value: $hour)
+                    .chartGesture { proxy in
+                        let drag = DragGesture(minimumDistance: 6).onChanged { touch in
+                            proxy.selectXValue(at: touch.location.x)
+                        }
+                        let tap = SpatialTapGesture().onEnded { touch in
+                            let previous = hour
+                            proxy.selectXValue(at: touch.location.x)
+                            if hour == previous { hour = nil }
+                        }
+                        return drag.exclusively(before: tap)
+                    }
                     .chartXAxis {
                         AxisMarks(values: [0, 6, 12, 18, 23]) { value in
                             AxisValueLabel { if let h = value.as(Int.self) { Text("\(h)시") } }
                         }
                     }
                     .frame(height: 160)
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityIdentifier("detail-hourly-chart")
                     .accessibilityLabel("시간별 \(metric.rawValue) 예시")
-                    .accessibilityValue("\(selected)시 \(reading)")
+                    .accessibilityValue(hour.map { reading(at: $0) } ?? "시각 선택")
                     .accessibilityAdjustableAction { direction in
-                        if direction == .increment { hour = min(23, selected + 1) }
-                        if direction == .decrement { hour = max(0, selected - 1) }
+                        if direction == .increment { hour = min(23, (hour ?? -1) + 1) }
+                        if direction == .decrement { hour = max(0, (hour ?? 24) - 1) }
                     }
-                    Text("시간별 기온·강수량·바람은 화면 확인용 예시입니다.")
-                        .font(WeatherhoodTypography.font(.caption, family: .weeklyPixel))
                 }
                 .padding(16)
                 .weeklyPixelPanel(fill: .white)
@@ -464,6 +494,36 @@ private struct DailyWeatherDetail: View {
         .buttonStyle(.plain)
     }
 
+    private var chartTitle: some View {
+        Text("시간별 예보 · 예시")
+            .font(WeatherhoodTypography.font(.footnote, weight: .bold, family: .weeklyPixel))
+    }
+
+    private var metricButtons: some View {
+        HStack(spacing: 4) {
+            ForEach(DetailMetric.allCases.filter { $0 != .rain || hasRainForecast }, id: \.self) { option in
+                Button {
+                    hour = nil
+                    preferredMetric = option
+                } label: {
+                    Text(option.rawValue)
+                        .font(WeatherhoodTypography.font(.caption, weight: .bold, family: .weeklyPixel))
+                        .padding(.horizontal, 10)
+                        .frame(minWidth: 44, minHeight: 26)
+                        .background(metric == option ? WeeklyPixel.highlight : WeeklyPixel.tile)
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
+                }
+                .accessibilityAddTraits(metric == option ? .isSelected : [])
+            }
+        }
+    }
+
+    private func reading(at hour: Int) -> String {
+        let time = metric == .rain ? "\(hour)~\(hour + 1)시" : "\(hour)시"
+        return "\(time) · \(metric.samples[hour].formatted()) \(metric.unit)"
+    }
+
     private var datePicker: some View {
         ScrollViewReader { proxy in
             ScrollView(.horizontal) {
@@ -471,15 +531,17 @@ private struct DailyWeatherDetail: View {
                     ForEach(selection.days) { option in
                         Button {
                             day = option
-                            hour = 16
+                            hour = nil
                         } label: {
-                            VStack(spacing: 4) {
-                                Text(dateLabel(option.date, format: "E"))
+                            VStack(spacing: 2) {
+                                Text(dateLabel(option.date, format: "E")).font(WeatherhoodTypography.font(.caption, family: .weeklyPixel))
                                 Text(dateLabel(option.date, format: "d"))
-                                    .font(WeatherhoodTypography.font(.headline, weight: .bold, family: .weeklyPixel))
+                                    .font(WeatherhoodTypography.font(.footnote, weight: .bold, family: .weeklyPixel))
                             }
-                            .padding(6).frame(minWidth: 44)
+                            .padding(4).frame(minWidth: 36)
                             .background(option.id == day.id ? WeeklyPixel.highlight : WeeklyPixel.tile)
+                            .frame(minWidth: 44, minHeight: 44)
+                            .contentShape(Rectangle())
                         }
                         .accessibilityLabel(dateLabel(option.date, format: "M월 d일 EEEE"))
                         .accessibilityAddTraits(option.id == day.id ? .isSelected : [])
