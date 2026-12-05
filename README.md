@@ -30,6 +30,8 @@ Swift 6·SwiftUI·SpriteKit 기반 iOS 17+ 앱이다. 외부 패키지는 사용
 
 로컬 동일 구성 검증: 기존 Release 빌드 명령에 `SWIFT_ACTIVE_COMPILATION_CONDITIONS=WEATHERHOOD_TESTING`을 추가한다.
 
+화면 구성·버튼·차트 구현은 [iOS 픽셀 디자인](design.md)을 따른다.
+
 ## 디자인 미리보기
 
 개발자 모드에서 맑음·구름 많음·흐림·비·눈·비/눈 혼합을 선택한다. `디자인 조명`의 낮·밤·정보 없음은 미리보기에만 적용된다. 종료하면 실제 API 판정으로 돌아간다. 수치 패널은 `테스트 수치 표시`로 열 수 있다. 개발자 버튼은 드래그로 이동하고 탭하면 설정 팝오버가 열린다. 위치는 앱 실행 중 유지되며 접근성 동작으로 초기화할 수 있다.
@@ -47,7 +49,7 @@ Debug 실행 옵션:
 - `WEATHERHOOD_SHOW_WEEKLY=1`: 주간 목록으로 시작한다.
 - `WEATHERHOOD_DEVELOPER_SETTINGS=1`: 개발자 설정 열기.
 
-메인 장식 기온 숫자는 승인된 둥근 시스템 서체와 날씨별 색·질감을 사용한다. 나머지 제품 텍스트는 LINE Seed KR를 유지한다. 원본 기준은 [타이포그래피](https://github.com/kdywjs/weatherhood-specs/blob/main/docs/typography.md)다.
+메인 기온은 픽셀 숫자로 표시한다. 제목·짧은 라벨에는 갈무리11, 긴 본문·검색 입력에는 LINE Seed KR를 사용한다. 원본 기준은 [타이포그래피](https://github.com/kdywjs/weatherhood-specs/blob/main/docs/typography.md)다.
 
 ## 미연동
 
