@@ -93,11 +93,19 @@ struct WeatherInfoView: View {
         .weeklyPixelPanel(fill: WeeklyPixel.paper)
     }
 
+    private static let midnightDateFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "ko_KR")
+        formatter.timeZone = WeatherClock.calendar.timeZone
+        formatter.dateFormat = "M/d (E)"
+        return formatter
+    }()
+
     private func hourlyStrip(now: Date) -> some View {
         let hours = WeatherClock.hourlyWindow(from: now)
         return ScrollViewReader { proxy in
             ScrollView(.horizontal) {
-                HStack(spacing: 4) {
+                HStack(alignment: .bottom, spacing: 4) {
                     ForEach(hours.indices, id: \.self) { offset in
                         let instant = hours[offset]
                         let date = WeatherClock.dateKey(instant)
@@ -111,23 +119,32 @@ struct WeatherInfoView: View {
                         let condition = WeatherEffectConfiguration(skyCode: entry?.sky,
                                                                    precipitationType: entry?.precipitationType,
                                                                    solarPhase: phase)
-                        VStack(spacing: 5) {
-                            Text(offset == 0 ? "지금" : (hour == 0 ? "내일 0시" : "\(hour)시"))
-                                .font(WeatherhoodTypography.font(.caption, weight: offset == 0 ? .bold : .regular, family: .weeklyPixel))
-                            icon(condition, animate: offset == 0 && isPresented)
-                                .overlay(alignment: .topTrailing) {
-                                    if entry?.lightningExpected == true {
-                                        Image(systemName: "bolt.fill")
-                                            .font(.caption2.bold())
-                                            .accessibilityLabel("낙뢰 예상")
+                        VStack(spacing: 2) {
+                            if offset > 0 && hour == 0 {
+                                Text(instant, formatter: Self.midnightDateFormatter)
+                                    .font(WeatherhoodTypography.font(.caption2, family: .weeklyPixel))
+                                    .foregroundStyle(WeeklyPixel.accent)
+                                    .fixedSize()
+                            }
+                            VStack(spacing: 5) {
+                                Text(offset == 0 ? "지금" : "\(hour)시")
+                                    .font(WeatherhoodTypography.font(.caption, weight: offset == 0 ? .bold : .regular, family: .weeklyPixel))
+                                icon(condition, animate: offset == 0 && isPresented)
+                                    .overlay(alignment: .topTrailing) {
+                                        if entry?.lightningExpected == true {
+                                            Image(systemName: "bolt.fill")
+                                                .font(.caption2.bold())
+                                                .accessibilityLabel("낙뢰 예상")
+                                        }
                                     }
-                                }
-                            Text(WeatherClock.temperature(entry?.temperatureC))
-                                .font(WeatherhoodTypography.font(.callout, weight: .bold, family: .weeklyPixel))
+                                Text(WeatherClock.temperature(entry?.temperatureC))
+                                    .font(WeatherhoodTypography.font(.callout, weight: .bold, family: .weeklyPixel))
+                            }
+                            .padding(.vertical, 8)
+                            .frame(width: hourWidth)
+                            .background(offset == 0 ? WeeklyPixel.highlight : WeeklyPixel.tile)
                         }
-                        .padding(.vertical, 8)
-                        .frame(width: hourWidth)
-                        .background(offset == 0 ? WeeklyPixel.highlight : WeeklyPixel.tile)
+                        .frame(minWidth: hourWidth)
                         .accessibilityElement(children: .combine)
                         .id(offset)
                     }
@@ -183,7 +200,7 @@ struct WeatherInfoView: View {
                                         Text(WeatherClock.temperature(day.temperatureMaxC))
                                             .font(WeatherhoodTypography.font(.callout, weight: .bold, family: .weeklyPixel))
                                             .frame(width: forecastColumn)
-                                    }.frame(minHeight: 53)
+                                    }.frame(minHeight: 44)
                                 }
                             }
                             .contentShape(Rectangle())
