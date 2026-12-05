@@ -61,7 +61,7 @@ struct SolarConditions {
     static let unknown = SolarConditions(phase: .unknown, lighting: .daylight)
 }
 
-struct TodayWeather: Decodable, Sendable {
+struct TodayWeather: HourlyWeatherDay {
     struct Current: Decodable, Sendable {
         let temperatureC: Double?
         let airQuality: WeatherAirQuality?
@@ -78,6 +78,30 @@ struct TodayWeather: Decodable, Sendable {
     let current: Current
     let daily: Daily
     let hourly: [String: WeatherHour?]
+
+}
+
+struct WeatherTimeline: HourlyWeatherDay {
+    let region: WeatherRegion
+    let date: String
+    let timezone: String
+    let daily: TodayWeather.Daily
+    let hourly: [String: WeatherHour?]
+}
+
+protocol HourlyWeatherDay: Decodable, Sendable {
+    var region: WeatherRegion { get }
+    var date: String { get }
+    var timezone: String { get }
+    var daily: TodayWeather.Daily { get }
+    var hourly: [String: WeatherHour?] { get }
+}
+
+extension HourlyWeatherDay {
+    func matches(regionID: String, date: String) -> Bool {
+        region.id == regionID && self.date == date && timezone == "Asia/Seoul" &&
+            Set(hourly.keys) == Set((0..<24).map { String(format: "%02d:00", $0) })
+    }
 
     func hour(at minute: Int) -> WeatherHour? {
         guard (0..<1440).contains(minute) else { return nil }
@@ -141,6 +165,10 @@ enum WeatherClock {
         calendar.timeZone = TimeZone(identifier: "Asia/Seoul")!
         return calendar
     }
+    static func hourlyWindow(from now: Date) -> [Date] {
+        let start = calendar.dateInterval(of: .hour, for: now)!.start
+        return (0..<24).map { start.addingTimeInterval(Double($0) * 3600) }
+    }
     static func dateKey(_ date: Date = Date()) -> String {
         let parts = calendar.dateComponents([.year, .month, .day], from: date)
         return String(format: "%04d-%02d-%02d", parts.year!, parts.month!, parts.day!)
@@ -200,6 +228,9 @@ struct WeatherAPI: Sendable {
     }
     func today(_ regionID: String) async throws -> TodayWeather {
         try await get("weather/today", query: [.init(name: "regionId", value: regionID)])
+    }
+    func timeline(_ regionID: String, date: String) async throws -> WeatherTimeline {
+        try await get("weather/timeline", query: [.init(name: "regionId", value: regionID), .init(name: "date", value: date)])
     }
     func weekly(_ regionID: String) async throws -> WeeklyWeather {
         try await get("weather/weekly", query: [.init(name: "regionId", value: regionID)])

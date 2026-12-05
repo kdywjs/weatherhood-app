@@ -12,6 +12,9 @@ final class LiveWeatherStore: ObservableObject {
     @Published private(set) var date = WeatherClock.dateKey()
     @Published private(set) var todayRetryAt: Date?
     @Published private(set) var weeklyRetryAt: Date?
+    @Published private(set) var tomorrow: WeatherTimeline?
+    @Published private(set) var timelineError: String?
+    @Published private(set) var timelineRetryAt: Date?
     static let savedRegionKey = "weather.selectedRegion.v1"
     private let defaults: UserDefaults
     let api: WeatherAPI
@@ -42,6 +45,7 @@ final class LiveWeatherStore: ObservableObject {
         self.region = region
         todayRetryAt = nil
         weeklyRetryAt = nil
+        timelineRetryAt = nil
         refresh()
     }
     func refresh(now: Date = Date()) {
@@ -51,6 +55,8 @@ final class LiveWeatherStore: ObservableObject {
         let token = generation
         date = WeatherClock.dateKey(now)
         // Never relabel another day or region's payload as the selected context.
+        tomorrow = nil
+        timelineError = nil
         today = nil
         weekly = nil
         todayError = nil
@@ -61,7 +67,9 @@ final class LiveWeatherStore: ObservableObject {
         request = Task {
             async let todayResult: Void = loadToday(region, date: expectedDate, token: token)
             async let weeklyResult: Void = loadWeekly(region, date: expectedDate, token: token)
-            _ = await (todayResult, weeklyResult)
+            let nextDate = WeatherClock.dateKey(now.addingTimeInterval(86400))
+            async let tomorrowResult: Void = loadTomorrow(region, date: nextDate, token: token)
+            _ = await (todayResult, weeklyResult, tomorrowResult)
             guard generation == token else { return }
             loading = false
         }
@@ -70,6 +78,7 @@ final class LiveWeatherStore: ObservableObject {
         let newDate = WeatherClock.dateKey(now)
         if newDate != date {
             todayRetryAt = nil; weeklyRetryAt = nil
+            timelineRetryAt = nil
             refresh(now: now)
         } else if !loading, let loadedAt, now.timeIntervalSince(loadedAt) >= 600 {
             refresh(now: now)
@@ -82,8 +91,7 @@ final class LiveWeatherStore: ObservableObject {
             }
             let result = try await api.today(region.id)
             guard generation == token else { return }
-            guard result.region.id == region.id, result.date == date, result.timezone == "Asia/Seoul",
-                  Set(result.hourly.keys) == Set((0..<24).map { String(format: "%02d:00", $0) }) else {
+            guard result.matches(regionID: region.id, date: date) else {
                 throw URLError(.cannotParseResponse)
             }
             today = result
@@ -93,6 +101,24 @@ final class LiveWeatherStore: ObservableObject {
             todayError = Self.message(error)
             if let seconds = (error as? WeatherAPIError)?.retryAfterSeconds {
                 todayRetryAt = Date().addingTimeInterval(Double(max(0, seconds)))
+            }
+        }
+    }
+    private func loadTomorrow(_ region: WeatherRegion, date: String, token: UUID) async {
+        do {
+            if let retry = timelineRetryAt, retry > Date() {
+                throw WeatherAPIError(code: "RETRY_WAIT", message: "내일 예보 재조회 대기 중이에요.", retryAfterSeconds: nil)
+            }
+            let result = try await api.timeline(region.id, date: date)
+            guard generation == token else { return }
+            guard result.matches(regionID: region.id, date: date) else { throw URLError(.cannotParseResponse) }
+            tomorrow = result
+            timelineRetryAt = nil
+        } catch {
+            guard generation == token, !Task.isCancelled else { return }
+            timelineError = Self.message(error)
+            if let seconds = (error as? WeatherAPIError)?.retryAfterSeconds {
+                timelineRetryAt = Date().addingTimeInterval(Double(max(0, seconds)))
             }
         }
     }

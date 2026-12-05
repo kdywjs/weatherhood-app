@@ -10,6 +10,8 @@ final class WeatherMockProtocol: URLProtocol, @unchecked Sendable {
         let body: Data
         if region == "fail" {
             body = Data(#"{"data":null,"error":{"code":"WEATHER_UNAVAILABLE","message":"잠시 후 다시 시도해 주세요.","retryAfterSeconds":300}}"#.utf8)
+        } else if url.path.hasSuffix("timeline"), let date = query.first(where: { $0.name == "date" })?.value {
+            body = WeatherAPIChecks.fixture(region: region, date: date)
         } else if url.path.hasSuffix("today") {
             body = WeatherAPIChecks.fixture(region: region, date: WeatherClock.dateKey())
         } else {
@@ -33,6 +35,14 @@ struct WeatherAPIChecks {
         try JSONDecoder().decode(WeatherEnvelope<TodayWeather>.self, from: data).data!
     }
     @MainActor static func main() async throws {
+        for startHour in [0, 8, 23] {
+            let start = WeatherClock.day("2026-12-31")!.addingTimeInterval(Double(startHour * 3600 + 1800))
+            let hours = WeatherClock.hourlyWindow(from: start)
+            precondition(hours.count == 24 && Set(hours).count == 24)
+            precondition(WeatherClock.minute(hours[0]) == startHour * 60)
+            precondition(WeatherClock.minute(hours[23]) == ((startHour + 23) % 24) * 60)
+            precondition(WeatherClock.dateKey(hours[23]) == (startHour == 0 ? "2026-12-31" : "2027-01-01"))
+        }
         let today = try decode(fixture())
         func phase(_ minute: Int) -> SolarPhase { today.solarPhase(regionID: "A", selectedDate: "2026-11-29", minute: minute) }
         let boundaries: [(Int, SkyLighting)] = [
@@ -80,6 +90,8 @@ struct WeatherAPIChecks {
         store.select(WeatherRegion(id: "B", name: "B"))
         try await awaitLoad(store)
         precondition(store.today?.region.id == "B" && store.weekly?.region.id == "B")
+        precondition(store.tomorrow?.region.id == "B")
+        precondition(store.tomorrow?.date == WeatherClock.dateKey(WeatherClock.day(store.date)!.addingTimeInterval(86400)))
         store.select(WeatherRegion(id: "fail", name: "fail"))
         precondition(store.today == nil && store.weekly == nil)
         try await awaitLoad(store)
