@@ -115,6 +115,13 @@ struct WeatherInfoView: View {
                             Text(offset == 0 ? "지금" : (hour == 0 ? "내일 0시" : "\(hour)시"))
                                 .font(WeatherhoodTypography.font(.caption, weight: offset == 0 ? .bold : .regular, family: .weeklyPixel))
                             icon(condition, animate: offset == 0 && isPresented)
+                                .overlay(alignment: .topTrailing) {
+                                    if entry?.lightningExpected == true {
+                                        Image(systemName: "bolt.fill")
+                                            .font(.caption2.bold())
+                                            .accessibilityLabel("낙뢰 예상")
+                                    }
+                                }
                             Text(WeatherClock.temperature(entry?.temperatureC))
                                 .font(WeatherhoodTypography.font(.callout, weight: .bold, family: .weeklyPixel))
                         }
