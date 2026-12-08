@@ -39,6 +39,9 @@ jobs:
             PRODUCT_BUNDLE_IDENTIFIER="$BUNDLE_ID" CURRENT_PROJECT_VERSION="$build" \
             DEVELOPMENT_TEAM="$TEAM_ID" CODE_SIGNING_ALLOWED=NO \
             SWIFT_ACTIVE_COMPILATION_CONDITIONS=WEATHERHOOD_TESTING
+          # Export uses the archived app's signature to retain requested entitlements.
+          codesign --force --sign - --entitlements Weatherhood/Weatherhood.entitlements \
+            "$RUNNER_TEMP/Weatherhood.xcarchive/Products/Applications/Weatherhood.app"
           echo "BUILD_NUMBER=$build" >> "$GITHUB_ENV"
 
       - name: Sign and upload to TestFlight
@@ -64,6 +67,11 @@ jobs:
           security list-keychains -d user -s "$keychain" "$HOME/Library/Keychains/login.keychain-db"
           printf %s "$PROVISION_PROFILE" | base64 -D > weatherhood.mobileprovision
           security cms -D -i weatherhood.mobileprovision -o profile.plist
+          if ! /usr/libexec/PlistBuddy -c 'Print :Entitlements:com.apple.developer.applesignin:0' \
+            profile.plist | grep -Fxq Default; then
+            echo '::error::The TestFlight provisioning profile needs Sign in with Apple.'
+            exit 1
+          fi
           uuid=$(/usr/libexec/PlistBuddy -c 'Print UUID' profile.plist)
           profiles="$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles"
           mkdir -p "$profiles"
