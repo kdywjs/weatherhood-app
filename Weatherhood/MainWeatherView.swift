@@ -10,7 +10,7 @@ struct MainWeatherView: View {
     @ObservedObject var live: LiveWeatherStore
     var onManageRegions: () -> Void = {}
     var regionManagementPresented = false
-    @State private var autoLocateInPicker = false
+    var launchPermissionsResolved = true
     @State private var launchLocationRestored = false
     @StateObject private var passiveLocation = CurrentLocationLookup()
     @State private var openManagementAfterPicker = false
@@ -268,7 +268,7 @@ struct MainWeatherView: View {
                 onManageRegions()
             }
         }) {
-            WeatherRegionPicker(live: live, autoLocate: autoLocateInPicker) { region, usesGPS in
+            WeatherRegionPicker(live: live) { region, usesGPS in
                 live.select(region, usingCurrentLocation: usesGPS)
                 showsRegionSearch = false
             } manage: {
@@ -278,12 +278,11 @@ struct MainWeatherView: View {
         }
         .onChange(of: regionManagementPresented) { _, presented in
             if !presented, live.region == nil {
-                autoLocateInPicker = false
                 showsRegionSearch = true
             }
         }
-        .task {
-            guard !didStart else { return }
+        .task(id: launchPermissionsResolved) {
+            guard launchPermissionsResolved, !didStart else { return }
             didStart = true
             resetToNow()
             #if DEBUG || WEATHERHOOD_TESTING
@@ -538,9 +537,9 @@ struct MainWeatherView: View {
         .frame(height: typeSize.isAccessibilitySize ? 104 : 52)
     }
     private func openRegionPicker() {
+        guard launchPermissionsResolved else { return }
         state.pause()
         regionPickerOpened = true
-        autoLocateInPicker = false
         passiveLocation.cancel()
         showsRegionSearch = true
     }
@@ -562,22 +561,20 @@ struct MainWeatherView: View {
         }
 
         guard !Task.isCancelled, !regionPickerOpened, live.selectionRevision == revision else { return }
-        if live.region == nil {
-            autoLocateInPicker = shouldUseGPS
-            showsRegionSearch = true
-        } else if shouldUseGPS {
-            let status = await CurrentLocationPermission.shared.requestIfNeeded()
-            guard !Task.isCancelled, !regionPickerOpened, live.selectionRevision == revision,
-                  status == .authorizedAlways || status == .authorizedWhenInUse else { return }
-            resolveCurrentRegion()
-        }
+        if shouldUseGPS { resolveCurrentRegion() }
+        else if live.region == nil { showsRegionSearch = true }
     }
 
     private func resolveCurrentRegion() {
         let status = CurrentLocationPermission.shared.status
-        guard status == .authorizedAlways || status == .authorizedWhenInUse else { return }
+        guard status == .authorizedAlways || status == .authorizedWhenInUse else {
+            if live.region == nil { showsRegionSearch = true }
+            return
+        }
         let revision = live.selectionRevision
-        passiveLocation.start(api: live.api) { region in
+        passiveLocation.start(api: live.api, unavailable: {
+            if live.selectionRevision == revision, live.region == nil { showsRegionSearch = true }
+        }) { region in
             guard live.selectionRevision == revision, !showsRegionSearch else { return }
             live.select(region, usingCurrentLocation: true)
         }

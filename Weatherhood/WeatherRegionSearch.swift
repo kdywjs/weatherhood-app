@@ -202,13 +202,11 @@ struct WeatherRegionSearch: View {
 
 struct WeatherRegionPicker: View {
     @ObservedObject var live: LiveWeatherStore
-    let autoLocate: Bool
     let select: (WeatherRegion, Bool) -> Void
     let manage: () -> Void
     @Environment(\.dismiss) private var dismiss
     @StateObject private var location = CurrentLocationLookup()
     @State private var searching = false
-    @State private var interacted = false
     @State private var saved: [WeatherRegion] = []
     @State private var loading = false
     @State private var saving = false
@@ -239,7 +237,6 @@ struct WeatherRegionPicker: View {
                         }
                     }
                     CurrentLocationSection(lookup: location, title: gpsTitle, isSelected: live.followsCurrentLocation) {
-                        interacted = true
                         location.start(api: live.api) { select($0, true) }
                     } search: { showSearch() }
                     Divider()
@@ -250,7 +247,7 @@ struct WeatherRegionPicker: View {
                     }
                     ForEach(saved) { item in
                         let isSelected = !live.followsCurrentLocation && item.id == live.region?.id
-                        Button { interacted = true; location.cancel(); select(item, false) } label: {
+                        Button { location.cancel(); select(item, false) } label: {
                             HStack {
                                 Text(item.headerName)
                                 Spacer()
@@ -271,7 +268,7 @@ struct WeatherRegionPicker: View {
                         Label("다른 지역 검색", systemImage: "magnifyingglass").frame(minHeight: 44)
                     }
                     Divider()
-                    Button("지역 관리") { interacted = true; location.cancel(); manage() }.frame(minHeight: 44)
+                    Button("지역 관리") { location.cancel(); manage() }.frame(minHeight: 44)
                 }
                 .padding(22)
             }
@@ -303,17 +300,10 @@ struct WeatherRegionPicker: View {
             Button("확인", role: .cancel) {}
         } message: { Text(saveError ?? "") }
         .task { await loadSaved() }
-        .task {
-            guard autoLocate else { return }
-            let status = await CurrentLocationPermission.shared.requestIfNeeded()
-            guard !Task.isCancelled, !interacted, status == .authorizedWhenInUse || status == .authorizedAlways else { return }
-            location.start(api: live.api) { select($0, true) }
-        }
         .onDisappear { location.cancel() }
     }
 
     private func showSearch() {
-        interacted = true
         location.cancel()
         searching = true
     }

@@ -87,7 +87,7 @@ final class WeatherNotifications: ObservableObject {
         }
     }
 
-    fileprivate func requestAuthorizationIfNeeded() async throws -> Bool {
+    func requestAuthorizationIfNeeded() async throws -> Bool {
         let center = UNUserNotificationCenter.current()
         switch await center.notificationSettings().authorizationStatus {
         case .authorized, .provisional, .ephemeral:

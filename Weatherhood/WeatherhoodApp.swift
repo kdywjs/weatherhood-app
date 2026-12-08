@@ -5,6 +5,7 @@ struct WeatherhoodApp: App {
     @UIApplicationDelegateAdaptor(WeatherPushDelegate.self) private var delegate
     @StateObject private var alerts = WeatherNotifications.shared
     @Environment(\.scenePhase) private var phase
+    @State private var launchPermissionsResolved = false
     @AppStorage("permissions.startupLocationCompleted") private var didRequestStartupLocation = false
 
     init() {
@@ -14,7 +15,7 @@ struct WeatherhoodApp: App {
     }
     var body: some Scene {
         WindowGroup {
-            ContentView()
+            ContentView(launchPermissionsResolved: launchPermissionsResolved)
                 .id(alerts.homePresentationID)
                 .environmentObject(alerts)
                 .font(WeatherhoodTypography.font())
@@ -28,6 +29,10 @@ struct WeatherhoodApp: App {
                         // Dismissing a system prompt can reactivate the scene. Continue
                         // here or on that activation, never while another prompt is up.
                         guard UIApplication.shared.applicationState == .active else { return }
+                        if !launchPermissionsResolved {
+                            _ = try? await alerts.requestAuthorizationIfNeeded()
+                            launchPermissionsResolved = true
+                        }
                         await alerts.handleAppActivation()
                     }
                 }
