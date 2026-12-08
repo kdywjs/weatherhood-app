@@ -351,7 +351,7 @@ private enum WeeklyForecastSprite: Int {
     }
 }
 
-private struct DayDetailSelection: Identifiable {
+struct DayDetailSelection: Identifiable {
     let day: WeeklyWeather.Day
     let days: [WeeklyWeather.Day]
     let region: WeatherRegion
@@ -379,8 +379,9 @@ private enum DetailMetric: String, CaseIterable {
     }
 }
 
-private struct DailyWeatherDetail: View {
+struct DailyWeatherDetail: View {
     let selection: DayDetailSelection
+    let onClose: (() -> Void)?
     @ObservedObject var live: LiveWeatherStore
     @State private var day: WeeklyWeather.Day
     @State private var hour: Int?
@@ -401,8 +402,9 @@ private struct DailyWeatherDetail: View {
 
     @Environment(\.dismiss) private var dismiss
 
-    init(selection: DayDetailSelection, live: LiveWeatherStore) {
+    init(selection: DayDetailSelection, live: LiveWeatherStore, onClose: (() -> Void)? = nil) {
         self.live = live
+        self.onClose = onClose
         self.selection = selection
         _day = State(initialValue: selection.day)
     }
@@ -425,7 +427,7 @@ private struct DailyWeatherDetail: View {
                         Text("상세 날씨").font(WeatherhoodTypography.font(.title, weight: .bold, family: .weeklyPixel))
                     }
                     Spacer()
-                    Button { dismiss() } label: {
+                    Button { if let onClose { onClose() } else { dismiss() } } label: {
                         PixelIcon(name: "xmark", size: 18)
                             .frame(width: 32, height: 32)
                             .background(WeeklyPixelPanel().fill(WeeklyPixel.tile))

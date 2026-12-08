@@ -395,7 +395,10 @@ struct MainWeatherView: View {
             .contentShape(Rectangle())
             .popover(isPresented: $showsDeveloperMenu) {
                 NavigationStack {
-                    Form { developerMenuContents }
+                    Form {
+                        Section("테스트 알림") { WeatherTestPushButton() }
+                        developerMenuContents
+                    }
                         .navigationTitle("개발자 모드")
                         .navigationBarTitleDisplayMode(.inline)
                         .toolbar {

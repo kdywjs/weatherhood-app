@@ -241,7 +241,7 @@ struct WeatherAPI: Sendable {
         return try await send(request)
     }
 
-    private func send<T: Decodable & Sendable>(_ original: URLRequest) async throws -> T {
+    func send<T: Decodable & Sendable>(_ original: URLRequest) async throws -> T {
         var request = original
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         let (data, response) = try await session.data(for: request)
