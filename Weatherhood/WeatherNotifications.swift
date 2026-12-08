@@ -15,20 +15,6 @@ struct WeatherAlertPlan: Codable, Equatable {
     }
 }
 
-struct WeatherAlertRoute: Identifiable {
-    let regionID: String
-    let date: String
-    let id = UUID()
-
-    init?(_ payload: [AnyHashable: Any]) {
-        guard let region = payload["regionId"] as? String, !region.isEmpty,
-              let date = payload["targetDate"] as? String,
-              let day = WeatherClock.day(date), WeatherClock.dateKey(day) == date else { return nil }
-        self.regionID = region
-        self.date = date
-    }
-}
-
 class WeatherPushDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate {
     func application(_ application: UIApplication, didFinishLaunchingWithOptions options: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
         UNUserNotificationCenter.current().delegate = self
@@ -49,8 +35,8 @@ class WeatherPushDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCe
     }
 
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
-        guard let route = WeatherAlertRoute(response.notification.request.content.userInfo) else { return }
-        await MainActor.run { WeatherNotifications.shared.route = route }
+        guard response.actionIdentifier == UNNotificationDefaultActionIdentifier else { return }
+        await WeatherNotifications.shared.openHome()
     }
 }
 
@@ -71,7 +57,9 @@ final class WeatherNotifications: ObservableObject {
     static let shared = WeatherNotifications()
     private static let planKey = "weather.alerts.plan.v1"
     @Published private(set) var plan: WeatherAlertPlan
-    @Published var route: WeatherAlertRoute?
+    @Published private(set) var homePresentationID = UUID()
+
+    func openHome() { homePresentationID = UUID() }
     @Published private(set) var busy = false
     private let api = WeatherAPI()
     private var permissionRequest: Task<Bool, Error>?
@@ -384,35 +372,3 @@ struct WeatherTestPushButton: View {
     }
 }
 #endif
-
-struct WeatherAlertDestination: View {
-    let route: WeatherAlertRoute
-    let close: () -> Void
-    @StateObject private var live = LiveWeatherStore()
-    @State private var selection: DayDetailSelection?
-    @State private var message: String?
-
-    var body: some View {
-        Group {
-            if let selection {
-                DailyWeatherDetail(selection: selection, live: live, onClose: close)
-            } else if let message {
-                VStack {
-                    Text(message)
-                    Button("닫기", action: close)
-                }
-            } else { ProgressView("동네 날씨를 불러오는 중이에요") }
-        }
-        .task(id: route.id) {
-            do {
-                let weekly = try await WeatherAPI().weekly(route.regionID)
-                guard weekly.region.id == route.regionID,
-                      let day = weekly.daily.first(where: { $0.date == route.date }) else {
-                    message = "이 날짜의 예보를 확인할 수 없어요."
-                    return
-                }
-                selection = DayDetailSelection(day: day, days: weekly.daily, region: weekly.region)
-            } catch { if !Task.isCancelled { message = LiveWeatherStore.message(error) } }
-        }
-    }
-}

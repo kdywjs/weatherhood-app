@@ -14,28 +14,23 @@ struct WeatherhoodApp: App {
     }
     var body: some Scene {
         WindowGroup {
-            Group {
-                if let route = alerts.route {
-                    WeatherAlertDestination(route: route) { alerts.route = nil }.id(route.id)
-                } else {
-                    ContentView()
-                }
-            }
-            .environmentObject(alerts)
-            .font(WeatherhoodTypography.font())
-            .onChange(of: phase, initial: true) { _, phase in
-                guard phase == .active else { return }
-                Task {
-                    if !didRequestStartupLocation {
-                        _ = await CurrentLocationPermission.shared.requestIfNeeded()
-                        didRequestStartupLocation = true
+            ContentView()
+                .id(alerts.homePresentationID)
+                .environmentObject(alerts)
+                .font(WeatherhoodTypography.font())
+                .onChange(of: phase, initial: true) { _, phase in
+                    guard phase == .active else { return }
+                    Task {
+                        if !didRequestStartupLocation {
+                            _ = await CurrentLocationPermission.shared.requestIfNeeded()
+                            didRequestStartupLocation = true
+                        }
+                        // Dismissing a system prompt can reactivate the scene. Continue
+                        // here or on that activation, never while another prompt is up.
+                        guard UIApplication.shared.applicationState == .active else { return }
+                        await alerts.handleAppActivation()
                     }
-                    // Dismissing a system prompt can reactivate the scene. Continue
-                    // here or on that activation, never while another prompt is up.
-                    guard UIApplication.shared.applicationState == .active else { return }
-                    await alerts.handleAppActivation()
                 }
-            }
         }
     }
 }
