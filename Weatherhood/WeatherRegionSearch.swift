@@ -212,6 +212,7 @@ struct WeatherRegionPicker: View {
     @State private var saved: [WeatherRegion] = []
     @State private var loading = false
     @State private var saving = false
+    @State private var savedRevision = 0
     @State private var loadError: String?
     @State private var saveError: String?
     @State private var loginForRegion: WeatherRegion?
@@ -321,14 +322,15 @@ struct WeatherRegionPicker: View {
         guard !loading else { return }
         loadError = nil
         guard let session = WeatherSession.current() else { saved = []; return }
+        let revision = savedRevision
         loading = true
         defer { loading = false }
         do {
             let result = try await live.api.savedRegions(token: session.accessToken)
-            guard !Task.isCancelled, session.accessToken == WeatherSession.current()?.accessToken else { return }
+            guard !Task.isCancelled, savedRevision == revision, session.accessToken == WeatherSession.current()?.accessToken else { return }
             saved = result.items
         } catch {
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled, savedRevision == revision, session.accessToken == WeatherSession.current()?.accessToken else { return }
             if (error as? WeatherAPIError)?.code == "AUTH001" { WeatherSession.clear(); saved = [] }
             else { loadError = LiveWeatherStore.message(error) }
         }
@@ -339,9 +341,13 @@ struct WeatherRegionPicker: View {
         saving = true
         defer { saving = false }
         do {
-            saved = try await live.api.saveRegion(region.id, token: session.accessToken).items
+            let result = try await live.api.saveRegion(region.id, token: session.accessToken)
+            guard session.accessToken == WeatherSession.current()?.accessToken else { return }
+            savedRevision += 1
+            loadError = nil
+            saved = result.items
         } catch {
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled, session.accessToken == WeatherSession.current()?.accessToken else { return }
             if (error as? WeatherAPIError)?.code == "AUTH001" {
                 WeatherSession.clear()
                 saved = []
