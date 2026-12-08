@@ -136,11 +136,8 @@ final class WeatherNotifications: ObservableObject {
 
     private func requestBody(_ value: WeatherAlertPlan) async throws -> [String: String] {
         guard let region = value.region else { throw PushError.region }
-        #if DEBUG
-        let environment = "development"
-        #else
-        let environment = "production"
-        #endif
+        guard let environment = Bundle.main.object(forInfoDictionaryKey: "WeatherhoodAPNSEnvironment") as? String,
+              ["development", "production"].contains(environment) else { throw PushError.registration }
         var body = ["deviceToken": try await deviceToken(), "environment": environment, "regionId": region.id]
         if value.morning { body["morning"] = WeatherAlertPlan.time(value.morningMinute) }
         if value.evening { body["evening"] = WeatherAlertPlan.time(value.eveningMinute) }
@@ -221,14 +218,17 @@ struct WeatherAlertSettings: View {
                         do { try await alerts.save(draft); dismiss() }
                         catch { message = error.localizedDescription }
                     }
-                }.disabled(alerts.busy || (draft.enabled && draft.region == nil))
+                }
+                .font(WeatherhoodTypography.font(.body, weight: .bold, family: .weeklyPixel))
+                .disabled(alerts.busy || (draft.enabled && draft.region == nil))
                 if let message {
-                    Text(message)
+                    Text(message).font(WeatherhoodTypography.font(.body))
                     if let url = URL(string: UIApplication.openSettingsURLString) {
                         Button("iPhone 알림 설정 열기") { openURL(url) }
                     }
                 }
             }
+            .font(WeatherhoodTypography.font(.subheadline, family: .weeklyPixel))
             .navigationTitle("날씨 알림")
             .toolbar { Button("닫기") { dismiss() } }
             .sheet(isPresented: $choosing) {
@@ -269,7 +269,9 @@ struct WeatherTestPushButton: View {
                     status = "Apple이 테스트 알림을 접수했어요. 알림 센터에서 확인해 주세요."
                 } catch { status = error.localizedDescription }
             }
-        }.disabled(sending)
+        }
+        .font(WeatherhoodTypography.font(.subheadline, weight: .bold, family: .weeklyPixel))
+        .disabled(sending)
         if let status { Text(status).font(WeatherhoodTypography.font(.footnote)) }
     }
 }
