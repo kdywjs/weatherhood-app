@@ -6,7 +6,7 @@ import SpriteKit
 struct MainWeatherView: View {
     @Binding var state: MainWeatherState
     var onProfile: (WeatherScene, Int?, Bool, String) -> Void = { _, _, _, _ in }
-    @StateObject private var live = LiveWeatherStore()
+    @ObservedObject var live: LiveWeatherStore
     @State private var showsRegionSearch = false
     @State private var followsCurrentTime = true
     @State private var selectedForecastDate: String?
@@ -237,7 +237,7 @@ struct MainWeatherView: View {
             else if !effectPreview { state.advance() }
         }
         .onChange(of: live.date) { _, _ in resetToNow(); resetCharacterSpeech() }
-        .onChange(of: live.region?.id) { _, _ in resetToNow(); resetCharacterSpeech() }
+        .onChange(of: live.region?.id) { _, _ in effectPreview = false; resetToNow(); resetCharacterSpeech() }
         .onChange(of: showsWeekly) { _, _ in characterSpeech = nil }
         .task(id: startupSpeechReady) {
             guard startupSpeechReady, !didShowStartupSpeech else { return }
@@ -518,7 +518,7 @@ struct MainWeatherView: View {
     private var locationButton: some View {
         Button { state.pause(); showsRegionSearch = true } label: {
             HStack(spacing: 3) {
-                Text(live.region?.shortName ?? live.region?.name ?? "지역 선택")
+                Text(live.region?.headerName ?? "지역 선택")
                     .lineLimit(2)
                     .multilineTextAlignment(.center)
                 PixelIcon(name: "chevron.down", size: 10)

@@ -23,7 +23,7 @@ struct WeatherhoodApp: App {
             .environmentObject(alerts)
             .font(WeatherhoodTypography.font())
             .onChange(of: phase, initial: true) { _, phase in
-                if phase == .active { Task { await alerts.refreshRegistration() } }
+                if phase == .active { Task { await alerts.handleAppActivation() } }
             }
         }
     }

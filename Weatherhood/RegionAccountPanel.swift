@@ -116,77 +116,86 @@ struct AppleLoginView: View {
     var region: WeatherRegion? = nil
     let signedIn: (WeatherSession) -> Void
     @Environment(\.dismiss) private var dismiss
-    @State private var challenge: LoginChallenge?
-    @State private var message: String?
-    @State private var exchanging = false
-    @State private var attempt = 0
-
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             HStack {
-                Text(region == nil ? "Apple로 로그인" : "내 지역에 저장").font(WeatherhoodTypography.font(.title2, weight: .bold, family: .weeklyPixel))
+                Text(region == nil ? "Apple로 로그인" : "내 지역에 저장")
+                    .font(WeatherhoodTypography.font(.title2, weight: .bold, family: .weeklyPixel))
                 Spacer()
                 Button { dismiss() } label: { PixelIcon(name: "xmark", size: 18).frame(width: 44, height: 44) }
-                    .accessibilityLabel("로그인 닫기").disabled(exchanging)
+                    .accessibilityLabel("로그인 닫기")
             }
             if let region { Text("Apple로 로그인하면 \(region.headerName)을 내 지역에 저장해요.") }
-            if let challenge, !exchanging {
-                SignInWithAppleButton(region == nil ? .signIn : .continue) { request in
-                    request.nonce = challenge.nonce
-                } onCompletion: { result in
-                    switch result {
-                    case .success(let authorization):
-                        guard let credential = authorization.credential as? ASAuthorizationAppleIDCredential,
-                              let identity = credential.identityToken.flatMap({ String(data: $0, encoding: .utf8) }),
-                              let code = credential.authorizationCode.flatMap({ String(data: $0, encoding: .utf8) }) else {
-                            self.challenge = nil
-                            message = "Apple 인증 정보를 받지 못했어요."
-                            return
-                        }
-                        exchanging = true
-                        Task {
-                            defer { exchanging = false }
-                            do {
-                                let session: WeatherSession = try await api.accountRequest("auth/apple", method: "POST",
-                                    body: ["challengeId": challenge.challengeId, "identityToken": identity, "authorizationCode": code])
-                                try session.persist()
-                                signedIn(session)
-                            } catch {
-                                self.challenge = nil
-                                message = LiveWeatherStore.message(error)
-                            }
-                        }
-                    case .failure(let error):
-                        switch (error as? ASAuthorizationError)?.code {
-                        case .canceled:
-                            dismiss()
-                        case .unknown:
-                            // Apple can close its sheet without reporting a specific reason.
-                            // Keep the sign-in button available for another attempt.
-                            break
-                        default:
-                            self.challenge = nil
-                            message = "Apple 로그인을 완료하지 못했어요."
-                        }
-                    }
-                }
-                .frame(height: 50)
-            } else if let message {
-                Text(message)
-                Button("다시 시도") { attempt += 1 }.frame(minHeight: 44)
-            } else {
-                ProgressView(exchanging ? "로그인 중" : "로그인 준비 중")
-            }
+            AppleLoginButton(api: api, continuing: region != nil, cancelled: { dismiss() }, signedIn: signedIn)
         }
         .padding(24)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(WeeklyPixel.paper)
-        .interactiveDismissDisabled(exchanging)
         .presentationDetents([.medium, .large])
-        .task(id: attempt) {
-            message = nil
-            do { challenge = try await api.accountRequest("auth/apple/challenges", method: "POST") }
-            catch { if !Task.isCancelled { message = LiveWeatherStore.message(error) } }
+    }
+}
+
+struct AppleLoginButton: View {
+    let api: WeatherAPI
+    var continuing = false
+    var cancelled: () -> Void = {}
+    let signedIn: (WeatherSession) -> Void
+    @Environment(\.authorizationController) private var authorization
+    @State private var attempt: UUID?
+    @State private var message: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            NativeAppleButton(continuing: continuing) {
+                guard attempt == nil else { return }
+                message = nil
+                attempt = UUID()
+            }
+            .frame(height: 50)
+            .disabled(attempt != nil)
+            if attempt != nil { ProgressView("로그인 중") }
+            if let message { Text(message).font(WeatherhoodTypography.font(.footnote)) }
         }
+        .task(id: attempt) {
+            guard attempt != nil else { return }
+            defer { attempt = nil }
+            do {
+                let challenge: LoginChallenge = try await api.accountRequest("auth/apple/challenges", method: "POST")
+                try Task.checkCancellation()
+                let request = ASAuthorizationAppleIDProvider().createRequest()
+                request.nonce = challenge.nonce
+                guard case let .appleID(credential) = try await authorization.performRequest(request),
+                      let identity = credential.identityToken.flatMap({ String(data: $0, encoding: .utf8) }),
+                      let code = credential.authorizationCode.flatMap({ String(data: $0, encoding: .utf8) }) else {
+                    message = "Apple 인증 정보를 받지 못했어요."
+                    return
+                }
+                try Task.checkCancellation()
+                let session: WeatherSession = try await api.accountRequest("auth/apple", method: "POST",
+                    body: ["challengeId": challenge.challengeId, "identityToken": identity, "authorizationCode": code])
+                try Task.checkCancellation()
+                try session.persist()
+                signedIn(session)
+            } catch {
+                guard !Task.isCancelled else { return }
+                if (error as? ASAuthorizationError)?.code == .canceled { cancelled() }
+                else { message = LiveWeatherStore.message(error) }
+            }
+        }
+    }
+}
+
+private struct NativeAppleButton: UIViewRepresentable {
+    let continuing: Bool
+    let tapped: () -> Void
+
+    func makeUIView(context: Context) -> ASAuthorizationAppleIDButton {
+        let button = ASAuthorizationAppleIDButton(type: continuing ? .continue : .signIn, style: .black)
+        button.addAction(UIAction { _ in tapped() }, for: .touchUpInside)
+        return button
+    }
+
+    func updateUIView(_ button: ASAuthorizationAppleIDButton, context: Context) {
+        button.isEnabled = context.environment.isEnabled
     }
 }

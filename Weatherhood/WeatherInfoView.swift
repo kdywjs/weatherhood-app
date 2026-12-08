@@ -23,12 +23,13 @@ struct WeatherInfoView: View {
                     VStack(alignment: .leading, spacing: 4) {
                         Button(action: chooseRegion) {
                             HStack(spacing: 4) {
-                                Text(live.region?.displayAddress ?? live.region?.name ?? "지역 선택")
+                                Text(live.region?.headerName ?? "지역 선택")
                                 PixelIcon(name: "chevron.down", size: 12)
                             }
                             .frame(minHeight: 32)
                         }
                         .buttonStyle(.plain)
+                        .accessibilityLabel("\(live.region?.name ?? "지역 미선택"), 지역 선택")
                         .font(WeatherhoodTypography.font(.footnote, weight: .bold, family: .weeklyPixel))
                         Text("주간 날씨").font(WeatherhoodTypography.font(.largeTitle, weight: .bold, family: .weeklyPixel))
                     }
@@ -44,15 +45,15 @@ struct WeatherInfoView: View {
                 .padding(14)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .weeklyPixelPanel(fill: WeeklyPixel.ink.opacity(reduceTransparency ? 1 : 0.64))
-                .simultaneousGesture(returnToHome)
                 if live.region != nil {
                     hourlyCard
-                    weeklyCard.simultaneousGesture(returnToHome)
+                    weeklyCard
                 }
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 6)
             .frame(maxWidth: .infinity, alignment: .leading)
+            .background(WeeklyHomeSwipe(close: close))
         }
         .scrollIndicators(.hidden)
         .foregroundStyle(WeeklyPixel.ink)
@@ -63,14 +64,6 @@ struct WeatherInfoView: View {
                 .presentationDragIndicator(.visible)
         }
         .onChange(of: live.region?.id) { detail = nil }
-    }
-
-    private var returnToHome: some Gesture {
-        DragGesture(minimumDistance: 30).onEnded { drag in
-            if drag.translation.width > 60 && drag.translation.width > abs(drag.translation.height) * 1.5 {
-                close()
-            }
-        }
     }
 
     private var hourlyCard: some View {
@@ -637,6 +630,80 @@ struct DailyWeatherDetail: View {
             VStack(alignment: .leading) {
                 Text(title).font(WeatherhoodTypography.font(.caption, family: .weeklyPixel))
                 Text(half?.effects.title ?? "정보 없음")
+            }
+        }
+    }
+}
+
+// Install on the enclosing vertical scroll view so buttons and both scroll axes
+// participate in the same gesture decision from the start of a touch.
+private struct WeeklyHomeSwipe: UIViewRepresentable {
+    let close: () -> Void
+
+    func makeUIView(context: Context) -> Anchor {
+        let view = Anchor()
+        view.isUserInteractionEnabled = false
+        return view
+    }
+
+    func updateUIView(_ view: Anchor, context: Context) { view.close = close }
+
+    static func dismantleUIView(_ view: Anchor, coordinator: ()) { view.detach() }
+
+    final class Anchor: UIView, UIGestureRecognizerDelegate {
+        var close: (() -> Void)?
+        private lazy var pan: UIPanGestureRecognizer = {
+            let gesture = UIPanGestureRecognizer(target: self, action: #selector(didPan))
+            gesture.delegate = self
+            gesture.maximumNumberOfTouches = 1
+            gesture.cancelsTouchesInView = true
+            return gesture
+        }()
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            guard window != nil else { detach(); return }
+            var parent = superview
+            while let view = parent {
+                if let scroll = view as? UIScrollView {
+                    if pan.view !== scroll { scroll.addGestureRecognizer(pan) }
+                    return
+                }
+                parent = view.superview
+            }
+        }
+
+        func detach() { pan.view?.removeGestureRecognizer(pan) }
+
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+            guard let scroll = pan.view else { return false }
+            var hit = touch.view
+            while let view = hit, view !== scroll {
+                if view is UIScrollView {
+                    // Inside the hourly strip only its leading edge navigates home.
+                    return touch.location(in: scroll).x - scroll.bounds.minX <= 44
+                }
+                hit = view.superview
+            }
+            return true
+        }
+
+        override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+            let velocity = pan.velocity(in: pan.view)
+            return velocity.x > abs(velocity.y) * 1.5
+        }
+
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+                               shouldBeRequiredToFailBy other: UIGestureRecognizer) -> Bool {
+            guard let scroll = pan.view, let otherView = other.view else { return false }
+            return otherView.isDescendant(of: scroll) &&
+                (other is UIPanGestureRecognizer || other is UITapGestureRecognizer)
+        }
+
+        @objc private func didPan() {
+            let distance = pan.translation(in: pan.view)
+            if pan.state == .ended, distance.x > 60, distance.x > abs(distance.y) * 1.5 {
+                close?()
             }
         }
     }
