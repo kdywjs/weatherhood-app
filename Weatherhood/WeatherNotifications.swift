@@ -1,0 +1,308 @@
+import Security
+import SwiftUI
+import UserNotifications
+
+struct WeatherAlertPlan: Codable, Equatable {
+    var region: WeatherRegion?
+    var morning = false
+    var evening = false
+    var morningMinute = 7 * 60
+    var eveningMinute = 21 * 60
+    var enabled: Bool { morning || evening }
+
+    static func time(_ minute: Int) -> String {
+        String(format: "%02d:%02d", minute / 60, minute % 60)
+    }
+}
+
+struct WeatherAlertRoute: Identifiable {
+    let regionID: String
+    let date: String
+    let id = UUID()
+
+    init?(_ payload: [AnyHashable: Any]) {
+        guard let region = payload["regionId"] as? String, !region.isEmpty,
+              let date = payload["targetDate"] as? String,
+              let day = WeatherClock.day(date), WeatherClock.dateKey(day) == date else { return nil }
+        self.regionID = region
+        self.date = date
+    }
+}
+
+class WeatherPushDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate {
+    func application(_ application: UIApplication, didFinishLaunchingWithOptions options: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
+        UNUserNotificationCenter.current().delegate = self
+        return true
+    }
+
+    func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken data: Data) {
+        WeatherNotifications.shared.receivedToken(data.map { String(format: "%02x", $0) }.joined())
+    }
+
+    func application(_ application: UIApplication, didFailToRegisterForRemoteNotificationsWithError error: Error) {
+        WeatherNotifications.shared.receivedToken(nil)
+    }
+
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter,
+                                            willPresent notification: UNNotification) async -> UNNotificationPresentationOptions {
+        [.banner, .list, .sound]
+    }
+
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
+        guard let route = WeatherAlertRoute(response.notification.request.content.userInfo) else { return }
+        await MainActor.run { WeatherNotifications.shared.route = route }
+    }
+}
+
+private enum PushError: LocalizedError {
+    case permission, registration, region, credential, login
+    var errorDescription: String? {
+        switch self {
+        case .permission: "iPhone 설정에서 웨더후드 알림을 허용해 주세요."
+        case .registration: "Apple에서 기기 등록을 확인하지 못했어요. 잠시 후 다시 시도해 주세요."
+        case .region: "날씨를 받을 동네를 먼저 선택해 주세요."
+        case .credential: "이 기기의 알림 설정을 열 수 없어요."
+        case .login: "테스트 알림은 마이페이지에서 Apple 로그인 후 보낼 수 있어요."
+        }
+    }
+}
+
+@MainActor
+final class WeatherNotifications: ObservableObject {
+    static let shared = WeatherNotifications()
+    private static let planKey = "weather.alerts.plan.v1"
+    @Published private(set) var plan: WeatherAlertPlan
+    @Published var route: WeatherAlertRoute?
+    @Published private(set) var busy = false
+    private let api = WeatherAPI()
+    private var token: String?
+    private var waiters: [UUID: CheckedContinuation<String, Error>] = [:]
+
+    init() {
+        plan = UserDefaults.standard.data(forKey: Self.planKey)
+            .flatMap { try? JSONDecoder().decode(WeatherAlertPlan.self, from: $0) } ?? WeatherAlertPlan()
+    }
+
+    static var selectedRegion: WeatherRegion? {
+        UserDefaults.standard.data(forKey: LiveWeatherStore.savedRegionKey)
+            .flatMap { try? JSONDecoder().decode(WeatherRegion.self, from: $0) }
+    }
+
+    func receivedToken(_ value: String?) {
+        token = value
+        let pending = waiters
+        waiters.removeAll()
+        for waiter in pending.values {
+            if let value { waiter.resume(returning: value) }
+            else { waiter.resume(throwing: PushError.registration) }
+        }
+    }
+
+    private func deviceToken() async throws -> String {
+        let center = UNUserNotificationCenter.current()
+        guard try await center.requestAuthorization(options: [.alert, .badge, .sound]) else { throw PushError.permission }
+        if let token { return token }
+        let id = UUID()
+        return try await withCheckedThrowingContinuation { continuation in
+            waiters[id] = continuation
+            UIApplication.shared.registerForRemoteNotifications()
+            Task {
+                try? await Task.sleep(for: .seconds(15))
+                waiters.removeValue(forKey: id)?.resume(throwing: PushError.registration)
+            }
+        }
+    }
+
+    private static func installationKey() throws -> String {
+        let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
+                                    kSecAttrService as String: "co.kr.ansandy.weatherhood.push",
+                                    kSecAttrAccount as String: "installation"]
+        var read = query
+        read[kSecReturnData as String] = true
+        var found: CFTypeRef?
+        let status = SecItemCopyMatching(read as CFDictionary, &found)
+        if status == errSecSuccess, let data = found as? Data, data.count == 32 {
+            return data.map { String(format: "%02x", $0) }.joined()
+        }
+        guard status == errSecItemNotFound else { throw PushError.credential }
+        var bytes = [UInt8](repeating: 0, count: 32)
+        guard SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes) == errSecSuccess else { throw PushError.credential }
+        var create = query
+        create[kSecValueData as String] = Data(bytes)
+        create[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+        guard SecItemAdd(create as CFDictionary, nil) == errSecSuccess else { throw PushError.credential }
+        return bytes.map { String(format: "%02x", $0) }.joined()
+    }
+
+    private func requestBody(_ value: WeatherAlertPlan) async throws -> [String: String] {
+        guard let region = value.region else { throw PushError.region }
+        #if DEBUG
+        let environment = "development"
+        #else
+        let environment = "production"
+        #endif
+        var body = ["deviceToken": try await deviceToken(), "environment": environment, "regionId": region.id]
+        if value.morning { body["morning"] = WeatherAlertPlan.time(value.morningMinute) }
+        if value.evening { body["evening"] = WeatherAlertPlan.time(value.eveningMinute) }
+        return body
+    }
+
+    private func sync(_ value: WeatherAlertPlan) async throws {
+        var request = URLRequest(url: api.baseURL.appendingPathComponent("api/v1/notifications/subscription"))
+        request.httpMethod = value.enabled ? "PUT" : "DELETE"
+        request.setValue(try Self.installationKey(), forHTTPHeaderField: "X-Installation-Key")
+        if value.enabled {
+            request.httpBody = try JSONEncoder().encode(await requestBody(value))
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        }
+        let _: [String: Bool] = try await api.send(request)
+    }
+
+    func save(_ value: WeatherAlertPlan) async throws {
+        guard !busy else { throw URLError(.resourceUnavailable) }
+        busy = true
+        defer { busy = false }
+        try await sync(value)
+        UserDefaults.standard.set(try JSONEncoder().encode(value), forKey: Self.planKey)
+        plan = value
+    }
+
+    func refreshRegistration() async {
+        guard plan.enabled, !busy else { return }
+        busy = true
+        defer { busy = false }
+        token = nil
+        let status = await UNUserNotificationCenter.current().notificationSettings().authorizationStatus
+        if status == .denied {
+            var suspended = plan
+            suspended.morning = false
+            suspended.evening = false
+            try? await sync(suspended)
+        } else if status == .authorized || status == .provisional {
+            try? await sync(plan)
+        }
+    }
+
+    #if DEBUG || WEATHERHOOD_TESTING
+    func sendTest() async throws {
+        guard let session = WeatherSession.current() else { throw PushError.login }
+        var test = WeatherAlertPlan()
+        test.region = plan.region ?? Self.selectedRegion
+        let body = try await requestBody(test)
+        let result: [String: Bool] = try await api.accountRequest("me/notifications/test", method: "POST",
+                                                                 token: session.accessToken, body: body)
+        guard result["accepted"] == true else { throw PushError.registration }
+    }
+    #endif
+}
+
+struct WeatherAlertSettings: View {
+    @EnvironmentObject private var alerts: WeatherNotifications
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.openURL) private var openURL
+    @State private var draft = WeatherAlertPlan()
+    @State private var choosing = false
+    @State private var message: String?
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("알림 받을 동네") {
+                    Button(draft.region?.headerName ?? "동네 선택") { choosing = true }
+                }
+                Section("한국 시각") {
+                    Toggle("아침 · 오늘 날씨", isOn: $draft.morning)
+                    if draft.morning { timePicker("아침 시각", minute: $draft.morningMinute) }
+                    Toggle("저녁 · 내일 날씨", isOn: $draft.evening)
+                    if draft.evening { timePicker("저녁 시각", minute: $draft.eveningMinute) }
+                }
+                Button("저장") {
+                    Task {
+                        do { try await alerts.save(draft); dismiss() }
+                        catch { message = error.localizedDescription }
+                    }
+                }.disabled(alerts.busy || (draft.enabled && draft.region == nil))
+                if let message {
+                    Text(message)
+                    if let url = URL(string: UIApplication.openSettingsURLString) {
+                        Button("iPhone 알림 설정 열기") { openURL(url) }
+                    }
+                }
+            }
+            .navigationTitle("날씨 알림")
+            .toolbar { Button("닫기") { dismiss() } }
+            .sheet(isPresented: $choosing) {
+                WeatherRegionSearch(api: WeatherAPI(), region: draft.region, recentRegions: [],
+                                    requiresSelection: false) { region, _ in draft.region = region }
+            }
+        }
+        .onAppear {
+            draft = alerts.plan
+            if draft.region == nil { draft.region = WeatherNotifications.selectedRegion }
+        }
+    }
+
+    private func timePicker(_ label: String, minute: Binding<Int>) -> some View {
+        let calendar = WeatherClock.calendar
+        let start = calendar.startOfDay(for: Date())
+        let value = Binding<Date>(
+            get: { start.addingTimeInterval(Double(minute.wrappedValue * 60)) },
+            set: { minute.wrappedValue = WeatherClock.minute($0) })
+        return DatePicker(label, selection: value, displayedComponents: .hourAndMinute)
+            .environment(\.timeZone, calendar.timeZone)
+    }
+}
+
+#if DEBUG || WEATHERHOOD_TESTING
+struct WeatherTestPushButton: View {
+    @EnvironmentObject private var alerts: WeatherNotifications
+    @State private var sending = false
+    @State private var status: String?
+
+    var body: some View {
+        Button("이 iPhone에 테스트 알림 보내기") {
+            sending = true
+            Task {
+                defer { sending = false }
+                do {
+                    try await alerts.sendTest()
+                    status = "Apple이 테스트 알림을 접수했어요. 알림 센터에서 확인해 주세요."
+                } catch { status = error.localizedDescription }
+            }
+        }.disabled(sending)
+        if let status { Text(status).font(WeatherhoodTypography.font(.footnote)) }
+    }
+}
+#endif
+
+struct WeatherAlertDestination: View {
+    let route: WeatherAlertRoute
+    let close: () -> Void
+    @StateObject private var live = LiveWeatherStore()
+    @State private var selection: DayDetailSelection?
+    @State private var message: String?
+
+    var body: some View {
+        Group {
+            if let selection {
+                DailyWeatherDetail(selection: selection, live: live, onClose: close)
+            } else if let message {
+                VStack {
+                    Text(message)
+                    Button("닫기", action: close)
+                }
+            } else { ProgressView("동네 날씨를 불러오는 중이에요") }
+        }
+        .task(id: route.id) {
+            do {
+                let weekly = try await WeatherAPI().weekly(route.regionID)
+                guard weekly.region.id == route.regionID,
+                      let day = weekly.daily.first(where: { $0.date == route.date }) else {
+                    message = "이 날짜의 예보를 확인할 수 없어요."
+                    return
+                }
+                selection = DayDetailSelection(day: day, days: weekly.daily, region: weekly.region)
+            } catch { if !Task.isCancelled { message = LiveWeatherStore.message(error) } }
+        }
+    }
+}

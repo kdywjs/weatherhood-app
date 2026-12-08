@@ -54,6 +54,10 @@ private struct ProfileView: View {
     @AppStorage("profile.nickname") private var nickname = "원종서"
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.openURL) private var openURL
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var session = WeatherSession.current()
+    @State private var showsWeatherAlerts = false
+    @State private var showsLogin = false
     @State private var editingName = false
     @State private var draftName = ""
     @State private var notice = ""
@@ -74,7 +78,7 @@ private struct ProfileView: View {
                             row("기본 지역", icon: "mappin.and.ellipse", value: "미설정") { inform("기본 지역 저장은 아직 연결하지 않았어요. 메인 상단에서 조회할 지역을 선택할 수 있어요.") }
                         }
                         section("내 설정") {
-                            row("알림 설정", icon: "bell") { inform("알림 설정은 준비 중이에요. 현재 알림은 발송되지 않아요.") }
+                            row("알림 설정", icon: "bell") { showsWeatherAlerts = true }
                             row("위치 권한 설정", icon: "location") {
                                 guard let url = URL(string: UIApplication.openSettingsURLString) else {
                                     inform("iOS 설정에서 웨더후드 앱의 권한을 확인해 주세요.")
@@ -98,8 +102,12 @@ private struct ProfileView: View {
                         VStack(spacing: 0) {
                             NavigationLink { AccountPrototypeView() } label: { rowLabel("계정 관리", icon: "person.crop.circle", showsChevron: true) }
                                 .buttonStyle(.plain)
-                            row("로그아웃", icon: "rectangle.portrait.and.arrow.right", showsChevron: false) {
-                                Task { await logOut() }
+                            if session == nil {
+                                row("Apple로 로그인", icon: "person.crop.circle") { showsLogin = true }
+                            } else {
+                                row("로그아웃", icon: "rectangle.portrait.and.arrow.right", showsChevron: false) {
+                                    Task { await logOut() }
+                                }
                             }
                         }
                             .padding(.bottom, 20)
@@ -130,6 +138,23 @@ private struct ProfileView: View {
         .toolbarColorScheme(scene.isDark ? .dark : .light, for: .navigationBar)
         .tint(ProfilePalette.ink)
         .background(MinimalBackButton(disablesSwipeBack: true))
+        .onAppear { session = WeatherSession.current() }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active { session = WeatherSession.current() }
+        }
+        .task(id: session?.expiresAt) {
+            guard let expiry = session.flatMap({ WeatherClock.instant($0.expiresAt) }) else { return }
+            do { try await Task.sleep(for: .seconds(max(0, expiry.timeIntervalSinceNow))) }
+            catch { return }
+            session = WeatherSession.current()
+        }
+        .sheet(isPresented: $showsWeatherAlerts) { WeatherAlertSettings() }
+        .sheet(isPresented: $showsLogin) {
+            AppleLoginView(api: WeatherAPI()) { saved in
+                session = saved
+                showsLogin = false
+            }
+        }
         .alert("안내", isPresented: $showsNotice) { Button("확인", role: .cancel) {} } message: { Text(notice) }
         .alert("프로필 수정", isPresented: $editingName) {
             TextField("닉네임", text: $draftName)
@@ -200,6 +225,7 @@ private struct ProfileView: View {
     }
     @MainActor private func logOut() async {
         guard let session = WeatherSession.current() else {
+            self.session = nil
             inform("로그인한 계정이 없어요.")
             return
         }
@@ -207,10 +233,12 @@ private struct ProfileView: View {
             let _: [String: Bool] = try await WeatherAPI().accountRequest(
                 "auth/logout", method: "POST", token: session.accessToken)
             WeatherSession.clear()
+            self.session = nil
             inform("로그아웃했어요.")
         } catch {
             if (error as? WeatherAPIError)?.code == "AUTH001" {
                 WeatherSession.clear()
+                self.session = nil
                 inform("로그인 기간이 끝났어요.")
             } else { inform(LiveWeatherStore.message(error)) }
         }

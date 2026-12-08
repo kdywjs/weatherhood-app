@@ -79,7 +79,7 @@ struct RegionAccountPanel: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .task { if let session = WeatherSession.current() { await update(session) } }
         .sheet(item: $pending) { region in
-            RegionLoginView(api: api, region: region) { session in
+            AppleLoginView(api: api, region: region) { session in
                 pending = nil
                 Task { await update(session, saving: region) }
             }
@@ -111,9 +111,9 @@ struct RegionAccountPanel: View {
     }
 }
 
-private struct RegionLoginView: View {
+struct AppleLoginView: View {
     let api: WeatherAPI
-    let region: WeatherRegion
+    var region: WeatherRegion? = nil
     let signedIn: (WeatherSession) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var challenge: LoginChallenge?
@@ -124,14 +124,14 @@ private struct RegionLoginView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             HStack {
-                Text("내 지역에 저장").font(WeatherhoodTypography.font(.title2, weight: .bold, family: .weeklyPixel))
+                Text(region == nil ? "Apple로 로그인" : "내 지역에 저장").font(WeatherhoodTypography.font(.title2, weight: .bold, family: .weeklyPixel))
                 Spacer()
                 Button { dismiss() } label: { PixelIcon(name: "xmark", size: 18).frame(width: 44, height: 44) }
                     .accessibilityLabel("로그인 닫기").disabled(exchanging)
             }
-            Text("Apple로 로그인하면 \(region.headerName)을 내 지역에 저장해요.")
+            if let region { Text("Apple로 로그인하면 \(region.headerName)을 내 지역에 저장해요.") }
             if let challenge, !exchanging {
-                SignInWithAppleButton(.continue) { request in
+                SignInWithAppleButton(region == nil ? .signIn : .continue) { request in
                     request.nonce = challenge.nonce
                 } onCompletion: { result in
                     switch result {
