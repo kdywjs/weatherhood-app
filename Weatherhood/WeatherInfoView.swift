@@ -53,7 +53,7 @@ struct WeatherInfoView: View {
             .padding(.horizontal, 14)
             .padding(.vertical, 6)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(WeeklyHomeSwipe(close: close))
+            .background(WeatherPanelDismissSwipe(direction: .right, close: close))
         }
         .scrollIndicators(.hidden)
         .foregroundStyle(WeeklyPixel.ink)
@@ -374,7 +374,6 @@ private enum DetailMetric: String, CaseIterable {
 
 struct DailyWeatherDetail: View {
     let selection: DayDetailSelection
-    let onClose: (() -> Void)?
     @ObservedObject var live: LiveWeatherStore
     @State private var day: WeeklyWeather.Day
     @State private var hour: Int?
@@ -395,9 +394,8 @@ struct DailyWeatherDetail: View {
 
     @Environment(\.dismiss) private var dismiss
 
-    init(selection: DayDetailSelection, live: LiveWeatherStore, onClose: (() -> Void)? = nil) {
+    init(selection: DayDetailSelection, live: LiveWeatherStore) {
         self.live = live
-        self.onClose = onClose
         self.selection = selection
         _day = State(initialValue: selection.day)
     }
@@ -420,7 +418,7 @@ struct DailyWeatherDetail: View {
                         Text("상세 날씨").font(WeatherhoodTypography.font(.title, weight: .bold, family: .weeklyPixel))
                     }
                     Spacer()
-                    Button { if let onClose { onClose() } else { dismiss() } } label: {
+                    Button { dismiss() } label: {
                         PixelIcon(name: "xmark", size: 18)
                             .frame(width: 32, height: 32)
                             .background(WeeklyPixelPanel().fill(WeeklyPixel.tile))
@@ -495,17 +493,19 @@ struct DailyWeatherDetail: View {
                         }
                     }
                     .chartXScale(domain: 0...23)
-                    .chartXSelection(value: $hour)
-                    .chartGesture { proxy in
-                        let drag = DragGesture(minimumDistance: 6).onChanged { touch in
-                            proxy.selectXValue(at: touch.location.x)
+                    .chartOverlay { proxy in
+                        GeometryReader { geometry in
+                            if let plotFrame = proxy.plotFrame {
+                                let plot = geometry[plotFrame]
+                                HorizontalPlotInput(close: { dismiss() }) { x, isTap in
+                                    guard let value = proxy.value(atX: x, as: Double.self) else { return }
+                                    let selected = min(23, max(0, Int(value.rounded())))
+                                    hour = isTap && hour == selected ? nil : selected
+                                }
+                                .frame(width: plot.width, height: plot.height)
+                                .position(x: plot.midX, y: plot.midY)
+                            }
                         }
-                        let tap = SpatialTapGesture().onEnded { touch in
-                            let previous = hour
-                            proxy.selectXValue(at: touch.location.x)
-                            if hour == previous { hour = nil }
-                        }
-                        return drag.exclusively(before: tap)
                     }
                     .chartXAxis {
                         AxisMarks(values: [0, 6, 12, 18, 23]) { value in
@@ -539,9 +539,10 @@ struct DailyWeatherDetail: View {
                 .padding(16)
                 .weeklyPixelPanel(fill: .white)
 
-                DailyWeatherWidgets(live: live, regionID: selection.region.id, date: day.date)
+                DailyWeatherWidgets(live: live, regionID: selection.region.id, date: day.date, close: { dismiss() })
                     .id(day.id)
             }.padding(18).padding(.top, 12)
+                .background(WeatherPanelDismissSwipe(direction: .down) { dismiss() })
         }
         .background(WeeklyPixel.paper)
         .foregroundStyle(WeeklyPixel.ink)
@@ -637,7 +638,18 @@ struct DailyWeatherDetail: View {
 
 // Install on the enclosing vertical scroll view so buttons and both scroll axes
 // participate in the same gesture decision from the start of a touch.
-private struct WeeklyHomeSwipe: UIViewRepresentable {
+private struct WeatherPanelDismissSwipe: UIViewRepresentable {
+    enum Direction {
+        case right, down
+
+        func matches(_ delta: CGPoint, minimum: CGFloat = 0) -> Bool {
+            let primary = self == .right ? delta.x : delta.y
+            let other = self == .right ? delta.y : delta.x
+            return primary > minimum && primary > abs(other) * 1.5
+        }
+    }
+
+    let direction: Direction
     let close: () -> Void
 
     func makeUIView(context: Context) -> Anchor {
@@ -646,11 +658,15 @@ private struct WeeklyHomeSwipe: UIViewRepresentable {
         return view
     }
 
-    func updateUIView(_ view: Anchor, context: Context) { view.close = close }
+    func updateUIView(_ view: Anchor, context: Context) {
+        view.direction = direction
+        view.close = close
+    }
 
     static func dismantleUIView(_ view: Anchor, coordinator: ()) { view.detach() }
 
     final class Anchor: UIView, UIGestureRecognizerDelegate {
+        var direction: Direction = .right
         var close: (() -> Void)?
         private lazy var pan: UIPanGestureRecognizer = {
             let gesture = UIPanGestureRecognizer(target: self, action: #selector(didPan))
@@ -676,7 +692,10 @@ private struct WeeklyHomeSwipe: UIViewRepresentable {
         func detach() { pan.view?.removeGestureRecognizer(pan) }
 
         func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
-            guard let scroll = pan.view else { return false }
+            guard let scroll = pan.view as? UIScrollView else { return false }
+            if direction == .down {
+                return scroll.contentOffset.y <= -scroll.adjustedContentInset.top + 1
+            }
             var hit = touch.view
             while let view = hit, view !== scroll {
                 if view is UIScrollView {
@@ -689,8 +708,7 @@ private struct WeeklyHomeSwipe: UIViewRepresentable {
         }
 
         override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
-            let velocity = pan.velocity(in: pan.view)
-            return velocity.x > abs(velocity.y) * 1.5
+            direction.matches(pan.velocity(in: pan.view))
         }
 
         func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
@@ -702,9 +720,70 @@ private struct WeeklyHomeSwipe: UIViewRepresentable {
 
         @objc private func didPan() {
             let distance = pan.translation(in: pan.view)
-            if pan.state == .ended, distance.x > 60, distance.x > abs(distance.y) * 1.5 {
+            if pan.state == .ended, direction.matches(distance, minimum: 60) {
                 close?()
             }
+        }
+    }
+}
+
+/// Plots select horizontally and let vertical gestures scroll or dismiss the sheet.
+struct HorizontalPlotInput: UIViewRepresentable {
+    let close: () -> Void
+    let select: (CGFloat, Bool) -> Void
+
+    func makeUIView(context: Context) -> PlotView { PlotView() }
+
+    func updateUIView(_ view: PlotView, context: Context) {
+        view.close = close
+        view.select = select
+    }
+
+    final class PlotView: UIView, UIGestureRecognizerDelegate {
+        var close: (() -> Void)?
+        private enum PanIntent { case select, dismiss, scroll }
+        private var intent = PanIntent.scroll
+        var select: ((CGFloat, Bool) -> Void)?
+
+        init() {
+            super.init(frame: .zero)
+            let pan = UIPanGestureRecognizer(target: self, action: #selector(dragged(_:)))
+            pan.maximumNumberOfTouches = 1
+            pan.delegate = self
+            let tap = UITapGestureRecognizer(target: self, action: #selector(tapped(_:)))
+            tap.require(toFail: pan)
+            addGestureRecognizer(pan)
+            addGestureRecognizer(tap)
+        }
+
+        @available(*, unavailable)
+        required init?(coder: NSCoder) { fatalError("Use init()") }
+
+        override func gestureRecognizerShouldBegin(_ gesture: UIGestureRecognizer) -> Bool {
+            guard let pan = gesture as? UIPanGestureRecognizer else { return true }
+            let delta = pan.translation(in: self)
+            var ancestor = superview
+            while let parent = ancestor, !(parent is UIScrollView) { ancestor = parent.superview }
+            let atTop = (ancestor as? UIScrollView).map {
+                $0.contentOffset.y <= -$0.adjustedContentInset.top + 1
+            } ?? false
+            if abs(delta.x) > abs(delta.y) * 1.5 { intent = .select }
+            else if atTop && delta.y > abs(delta.x) * 1.5 { intent = .dismiss }
+            else { intent = .scroll }
+            return intent != .scroll
+        }
+
+        @objc private func dragged(_ gesture: UIPanGestureRecognizer) {
+            if intent == .dismiss {
+                let delta = gesture.translation(in: self)
+                if gesture.state == .ended, delta.y > 60, delta.y > abs(delta.x) * 1.5 { close?() }
+            } else if intent == .select, gesture.state == .began || gesture.state == .changed {
+                select?(gesture.location(in: self).x, false)
+            }
+        }
+
+        @objc private func tapped(_ gesture: UITapGestureRecognizer) {
+            select?(gesture.location(in: self).x, true)
         }
     }
 }

@@ -4,6 +4,7 @@ struct DailyWeatherWidgets: View {
     @ObservedObject var live: LiveWeatherStore
     let regionID: String
     let date: String
+    let close: () -> Void
     @State private var timeline: WeatherTimeline?
     @State private var loadMessage: String?
 
@@ -26,7 +27,7 @@ struct DailyWeatherWidgets: View {
                         guard let value = forecast.hour(at: hour * 60)?.precipitationProbabilityPercent,
                               (0...100).contains(value) else { return nil }
                         return value
-                    })
+                    }, close: close)
                 } else {
                     availability
                 }
@@ -128,6 +129,7 @@ struct DailyWeatherWidgets: View {
 
 private struct HourlyProbabilityChart: View {
     let values: [Double?]
+    let close: () -> Void
     @State private var selectedHour: Int?
 
     var body: some View {
@@ -212,12 +214,9 @@ private struct HourlyProbabilityChart: View {
                     }
                 }
             }
-            .contentShape(Rectangle())
-            .onTapGesture { selectHour(at: $0.x, step: step) }
-            .simultaneousGesture(DragGesture(minimumDistance: 6).onChanged { drag in
-                guard abs(drag.translation.width) > abs(drag.translation.height) else { return }
-                selectHour(at: drag.location.x, step: step)
-            })
+            .overlay {
+                HorizontalPlotInput(close: close) { x, _ in selectHour(at: x, step: step) }
+            }
         }
     }
 
