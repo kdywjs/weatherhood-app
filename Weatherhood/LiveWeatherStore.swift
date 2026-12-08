@@ -4,6 +4,7 @@ import Combine
 @MainActor
 final class LiveWeatherStore: ObservableObject {
     @Published private(set) var region: WeatherRegion?
+    @Published private(set) var recentRegions: [WeatherRegion] = []
     @Published private(set) var today: TodayWeather?
     @Published private(set) var weekly: WeeklyWeather?
     @Published private(set) var loading = false
@@ -16,6 +17,8 @@ final class LiveWeatherStore: ObservableObject {
     @Published private(set) var timelineError: String?
     @Published private(set) var timelineRetryAt: Date?
     static let savedRegionKey = "weather.selectedRegion.v1"
+    private static let recentRegionsKey = "weather.recentRegions.v1"
+    private static let recentLimit = 10
     private let defaults: UserDefaults
     let api: WeatherAPI
     private var generation = UUID()
@@ -32,6 +35,12 @@ final class LiveWeatherStore: ObservableObject {
         } else {
             defaults.removeObject(forKey: Self.savedRegionKey)
         }
+        if let data = defaults.data(forKey: Self.recentRegionsKey),
+           let history = try? JSONDecoder().decode([WeatherRegion].self, from: data) {
+            recentRegions = Array(history.filter { Self.isValid($0) }.prefix(Self.recentLimit))
+        } else if let region {
+            recentRegions = [region]
+        }
     }
 
     private static func isValid(_ region: WeatherRegion) -> Bool {
@@ -39,9 +48,15 @@ final class LiveWeatherStore: ObservableObject {
         !region.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
-    func select(_ region: WeatherRegion) {
+    func select(_ region: WeatherRegion, rememberInHistory: Bool = true) {
         guard Self.isValid(region), let data = try? JSONEncoder().encode(region) else { return }
         defaults.set(data, forKey: Self.savedRegionKey)
+        if rememberInHistory {
+            recentRegions = [region] + recentRegions.filter { $0.id != region.id }.prefix(Self.recentLimit - 1)
+        }
+        if let history = try? JSONEncoder().encode(recentRegions) {
+            defaults.set(history, forKey: Self.recentRegionsKey)
+        }
         self.region = region
         todayRetryAt = nil
         weeklyRetryAt = nil

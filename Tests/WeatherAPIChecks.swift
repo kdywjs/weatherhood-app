@@ -35,6 +35,14 @@ struct WeatherAPIChecks {
         try JSONDecoder().decode(WeatherEnvelope<TodayWeather>.self, from: data).data!
     }
     @MainActor static func main() async throws {
+        for (address, expected) in [
+            ("경기도 안산시상록구 일동", "상록구 일동"),
+            ("서울특별시 중구 명동", "중구 명동"),
+            ("충청북도 음성군 금왕읍", "음성군 금왕읍"),
+            ("세종특별자치시 나성동", "세종특별자치시 나성동")
+        ] {
+            precondition(WeatherRegion(id: "test", name: address).headerName == expected)
+        }
         for startHour in [0, 8, 23] {
             let start = WeatherClock.day("2026-12-31")!.addingTimeInterval(Double(startHour * 3600 + 1800))
             let hours = WeatherClock.hourlyWindow(from: start)
@@ -115,6 +123,10 @@ struct WeatherAPIChecks {
         try await awaitLoad(restored)
         let relaunched = LiveWeatherStore(api: api, defaults: UserDefaults(suiteName: suite)!)
         precondition(relaunched.region == chosen && relaunched.today == nil)
+        precondition(relaunched.recentRegions.map(\.id) == ["B", "fail", "A"])
+        relaunched.select(WeatherRegion(id: "gps", name: "현재 위치"), rememberInHistory: false)
+        precondition(relaunched.recentRegions.map(\.id) == ["B", "fail", "A"])
+        relaunched.select(chosen)
         relaunched.refresh()
         try await awaitLoad(relaunched)
         precondition(relaunched.today?.region.id == "B")

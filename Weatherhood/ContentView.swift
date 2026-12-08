@@ -99,7 +99,7 @@ private struct ProfileView: View {
                             NavigationLink { AccountPrototypeView() } label: { rowLabel("계정 관리", icon: "person.crop.circle", showsChevron: true) }
                                 .buttonStyle(.plain)
                             row("로그아웃", icon: "rectangle.portrait.and.arrow.right", showsChevron: false) {
-                                inform("로그인 기능이 아직 연결되지 않은 미리보기입니다. 로그아웃은 실행되지 않아요.")
+                                Task { await logOut() }
                             }
                         }
                             .padding(.bottom, 20)
@@ -198,6 +198,24 @@ private struct ProfileView: View {
             .pixelPanel(fill: PixelPalette.lavender.opacity(0.5))
         }.buttonStyle(.plain)
     }
+    @MainActor private func logOut() async {
+        guard let session = WeatherSession.current() else {
+            inform("로그인한 계정이 없어요.")
+            return
+        }
+        do {
+            let _: [String: Bool] = try await WeatherAPI().accountRequest(
+                "auth/logout", method: "POST", token: session.accessToken)
+            WeatherSession.clear()
+            inform("로그아웃했어요.")
+        } catch {
+            if (error as? WeatherAPIError)?.code == "AUTH001" {
+                WeatherSession.clear()
+                inform("로그인 기간이 끝났어요.")
+            } else { inform(LiveWeatherStore.message(error)) }
+        }
+    }
+
     private func inform(_ message: String) { notice = message; showsNotice = true }
     private func section<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
         VStack(alignment: .leading, spacing: 12) {

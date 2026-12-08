@@ -254,10 +254,11 @@ struct MainWeatherView: View {
             get: { live.region == nil || showsRegionSearch },
             set: { showsRegionSearch = $0 }
         )) {
-            WeatherRegionSearch(api: live.api, requiresSelection: live.region == nil) { region in
+            WeatherRegionSearch(api: live.api, region: live.region, recentRegions: live.recentRegions,
+                                requiresSelection: live.region == nil) { region, rememberInHistory in
                 effectPreview = false
                 resetToNow()
-                live.select(region)
+                live.select(region, rememberInHistory: rememberInHistory)
             }
         }
         .task {
@@ -313,6 +314,7 @@ struct MainWeatherView: View {
             FileHandle.standardOutput.write(Data("PASS: hourly next-day selection and now selection\n".utf8))
         }
         .onAppear {
+            if ProcessInfo.processInfo.environment["WEATHERHOOD_SHOW_REGION_SEARCH"] == "1" { showsRegionSearch = true }
             if ProcessInfo.processInfo.environment["WEATHERHOOD_SHOW_WEEKLY"] == "1" { openWeekly() }
             if let value = ProcessInfo.processInfo.environment["WEATHERHOOD_SOLAR_PREVIEW"],
                let phase = SolarPhase(rawValue: value) { previewSolarPhase = phase }
