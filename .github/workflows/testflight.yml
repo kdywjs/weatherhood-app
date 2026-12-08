@@ -14,7 +14,7 @@ concurrency:
 jobs:
   deploy:
     if: github.ref == 'refs/heads/dev'
-    runs-on: macos-26
+    runs-on: macos-26-intel
     timeout-minutes: 45
     environment: testflight
     env:
