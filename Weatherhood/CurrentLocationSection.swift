@@ -2,10 +2,52 @@ import CoreLocation
 import SwiftUI
 import UIKit
 
+// Core Location reports the permission decision through its delegate. Startup and
+// the location picker can await the same prompt without starting GPS updates.
+@MainActor
+final class CurrentLocationPermission: NSObject, @preconcurrency CLLocationManagerDelegate {
+    static let shared = CurrentLocationPermission()
+    private let manager = CLLocationManager()
+    private var waiters: [CheckedContinuation<CLAuthorizationStatus, Never>] = []
+    private var requesting = false
+    var status: CLAuthorizationStatus { manager.authorizationStatus }
+
+    private override init() {
+        super.init()
+        manager.delegate = self
+        NotificationCenter.default.addObserver(self, selector: #selector(promptWhenActive),
+                                               name: UIApplication.didBecomeActiveNotification, object: nil)
+    }
+
+    @objc private func promptWhenActive() {
+        guard !waiters.isEmpty, !requesting, status == .notDetermined,
+              UIApplication.shared.applicationState == .active else { return }
+        requesting = true
+        manager.requestWhenInUseAuthorization()
+    }
+
+    func requestIfNeeded() async -> CLAuthorizationStatus {
+        guard status == .notDetermined else { return status }
+        return await withCheckedContinuation { continuation in
+            waiters.append(continuation)
+            promptWhenActive()
+        }
+    }
+
+    func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
+        let decision = manager.authorizationStatus
+        guard decision != .notDetermined else { return }
+        requesting = false
+        let pending = waiters
+        waiters.removeAll()
+        for continuation in pending { continuation.resume(returning: decision) }
+    }
+}
+
 @MainActor
 final class CurrentLocationLookup: NSObject, ObservableObject, @preconcurrency CLLocationManagerDelegate {
     enum State {
-        case idle, authorizing, locating, resolving, denied, failed(String)
+        case idle, authorizing, locating, resolving, denied, restricted, failed(String)
     }
 
     @Published private(set) var state = State.idle
@@ -25,7 +67,11 @@ final class CurrentLocationLookup: NSObject, ObservableObject, @preconcurrency C
         manager.delegate = self
         state = .authorizing
         if manager.authorizationStatus == .notDetermined {
-            manager.requestWhenInUseAuthorization()
+            lookup = Task { [weak self] in
+                _ = await CurrentLocationPermission.shared.requestIfNeeded()
+                guard !Task.isCancelled else { return }
+                self?.locationManagerDidChangeAuthorization(manager)
+            }
         } else {
             locationManagerDidChangeAuthorization(manager)
         }
@@ -60,8 +106,10 @@ final class CurrentLocationLookup: NSObject, ObservableObject, @preconcurrency C
                 do { try await Task.sleep(for: .seconds(20)) } catch { return }
                 self?.finish(.failed("현재 위치를 확인하는 데 시간이 걸리고 있어요."))
             }
-        case .denied, .restricted:
+        case .denied:
             finish(.denied)
+        case .restricted:
+            finish(.restricted)
         case .notDetermined:
             break
         @unknown default:
@@ -120,9 +168,13 @@ extension WeatherAPI {
 
 struct CurrentLocationSection: View {
     @ObservedObject var lookup: CurrentLocationLookup
+    var title = "현재 위치로 날씨 보기"
+    var isSelected = false
     let start: () -> Void
     let search: () -> Void
     @Environment(\.openURL) private var openURL
+    @Environment(\.scenePhase) private var phase
+    @State private var awaitingSettings = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -131,27 +183,45 @@ struct CurrentLocationSection: View {
                 Button(action: start) {
                     HStack(spacing: 10) {
                         PixelIcon(name: "location", size: 20)
-                        Text("현재 위치로 날씨 보기")
+                        Text(title)
                         Spacer()
-                        PixelIcon(name: "chevron.right", size: 16)
+                        if isSelected {
+                            Image(systemName: "checkmark").accessibilityHidden(true)
+                        } else {
+                            PixelIcon(name: "chevron.right", size: 16)
+                        }
                     }
                     .frame(minHeight: 44)
                     .contentShape(Rectangle())
                 }
+                .accessibilityAddTraits(isSelected ? .isSelected : [])
             case .authorizing, .locating, .resolving:
                 ProgressView("현재 위치 확인 중")
                 Button("취소", action: lookup.cancel)
             case .denied:
                 Text("현재 위치를 사용하려면 위치 권한이 필요해요.")
                 Button("설정 열기") {
-                    if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
+                    if let url = URL(string: UIApplication.openSettingsURLString) {
+                        awaitingSettings = true
+                        openURL(url) { if !$0 { awaitingSettings = false } }
+                    }
                 }
-                Button("다시 확인", action: start)
-                Button("지역 직접 찾기", action: search)
+                Button("동네 직접 검색", action: search)
+            case .restricted:
+                Text("이 기기에서는 위치 사용이 제한되어 있어요.")
+                Button("동네 직접 검색", action: search)
             case let .failed(message):
                 Text(message)
                 Button("다시 시도", action: start)
                 Button("지역 직접 찾기", action: search)
+            }
+        }
+        .onChange(of: phase) { _, newPhase in
+            guard newPhase == .active, awaitingSettings else { return }
+            awaitingSettings = false
+            switch CurrentLocationPermission.shared.status {
+            case .authorizedAlways, .authorizedWhenInUse: start()
+            default: break
             }
         }
     }

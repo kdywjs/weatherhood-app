@@ -4,6 +4,8 @@ import Combine
 @MainActor
 final class LiveWeatherStore: ObservableObject {
     @Published private(set) var region: WeatherRegion?
+    @Published private(set) var followsCurrentLocation = false
+    private(set) var selectionRevision = 0
     @Published private(set) var recentRegions: [WeatherRegion] = []
     @Published private(set) var today: TodayWeather?
     @Published private(set) var weekly: WeeklyWeather?
@@ -17,6 +19,7 @@ final class LiveWeatherStore: ObservableObject {
     @Published private(set) var timelineError: String?
     @Published private(set) var timelineRetryAt: Date?
     static let savedRegionKey = "weather.selectedRegion.v1"
+    private static let currentLocationModeKey = "weather.followsCurrentLocation.v1"
     private static let recentRegionsKey = "weather.recentRegions.v1"
     private static let recentLimit = 10
     private let defaults: UserDefaults
@@ -32,13 +35,14 @@ final class LiveWeatherStore: ObservableObject {
            let saved = try? JSONDecoder().decode(WeatherRegion.self, from: data),
            Self.isValid(saved) {
             region = saved
+            followsCurrentLocation = defaults.bool(forKey: Self.currentLocationModeKey)
         } else {
             defaults.removeObject(forKey: Self.savedRegionKey)
         }
         if let data = defaults.data(forKey: Self.recentRegionsKey),
            let history = try? JSONDecoder().decode([WeatherRegion].self, from: data) {
             recentRegions = Array(history.filter { Self.isValid($0) }.prefix(Self.recentLimit))
-        } else if let region {
+        } else if let region, !followsCurrentLocation {
             recentRegions = [region]
         }
     }
@@ -48,16 +52,21 @@ final class LiveWeatherStore: ObservableObject {
         !region.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
-    func select(_ region: WeatherRegion, rememberInHistory: Bool = true) {
+    func select(_ region: WeatherRegion, usingCurrentLocation: Bool = false) {
         guard Self.isValid(region), let data = try? JSONEncoder().encode(region) else { return }
         defaults.set(data, forKey: Self.savedRegionKey)
-        if rememberInHistory {
+        defaults.set(usingCurrentLocation, forKey: Self.currentLocationModeKey)
+        followsCurrentLocation = usingCurrentLocation
+        selectionRevision += 1
+        if !usingCurrentLocation {
             recentRegions = [region] + recentRegions.filter { $0.id != region.id }.prefix(Self.recentLimit - 1)
         }
         if let history = try? JSONEncoder().encode(recentRegions) {
             defaults.set(history, forKey: Self.recentRegionsKey)
         }
+        let needsForecast = self.region?.id != region.id || loadedAt == nil
         self.region = region
+        guard needsForecast else { return }
         todayRetryAt = nil
         weeklyRetryAt = nil
         timelineRetryAt = nil

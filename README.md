@@ -72,6 +72,10 @@ xcrun swiftc -swift-version 6 Weatherhood/WeatherAPI.swift Weatherhood/LiveWeath
 # 선택: 공개 개발 서버에서 단일 지역 확인
 /tmp/weatherhood-api-checks --live
 
+# 개인 지역 API 요청 형식과 동시 편집 충돌 후 재조회
+xcrun swiftc -swift-version 6 Weatherhood/WeatherAPI.swift Tests/SavedRegionContractChecks.swift -o /tmp/weatherhood-saved-region-checks
+/tmp/weatherhood-saved-region-checks
+
 xcrun swiftc -swift-version 6 Weatherhood/WeatherAPI.swift Weatherhood/MainWeatherState.swift \
   Weatherhood/WeatherDeveloperSettings.swift Weatherhood/WeatherEffectConfiguration.swift \
   Tests/WeatherEffectMappingChecks.swift -o /tmp/weatherhood-effect-checks

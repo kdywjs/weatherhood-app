@@ -99,7 +99,7 @@ final class WeatherNotifications: ObservableObject {
         }
     }
 
-    private func requestAuthorizationIfNeeded() async throws -> Bool {
+    fileprivate func requestAuthorizationIfNeeded() async throws -> Bool {
         let center = UNUserNotificationCenter.current()
         switch await center.notificationSettings().authorizationStatus {
         case .authorized, .provisional, .ephemeral:
@@ -216,7 +216,10 @@ struct WeatherAlertSettings: View {
     @EnvironmentObject private var alerts: WeatherNotifications
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
+    @Environment(\.scenePhase) private var phase
     @State private var draft = WeatherAlertPlan()
+    @State private var deniedPeriod: WritableKeyPath<WeatherAlertPlan, Bool>?
+    @State private var awaitingSettings = false
     @State private var choosing = false
     @State private var message: String?
     @State private var permissionDenied = false
@@ -228,9 +231,9 @@ struct WeatherAlertSettings: View {
                     Button(draft.region?.headerName ?? "동네 선택") { choosing = true }
                 }
                 Section("한국 시각") {
-                    Toggle("아침 · 오늘 날씨", isOn: $draft.morning)
+                    Toggle("아침 · 오늘 날씨", isOn: period(\.morning))
                     if draft.morning { timePicker("아침 시각", minute: $draft.morningMinute) }
-                    Toggle("저녁 · 내일 날씨", isOn: $draft.evening)
+                    Toggle("저녁 · 내일 날씨", isOn: period(\.evening))
                     if draft.evening { timePicker("저녁 시각", minute: $draft.eveningMinute) }
                 }
                 Button("저장") {
@@ -246,9 +249,6 @@ struct WeatherAlertSettings: View {
                 .disabled(alerts.busy || (draft.enabled && draft.region == nil))
                 if let message {
                     Text(message).font(WeatherhoodTypography.font(.body))
-                    if permissionDenied, let url = URL(string: UIApplication.openNotificationSettingsURLString) {
-                        Button("iPhone 알림 설정 열기") { openURL(url) }
-                    }
                 }
             }
             .font(WeatherhoodTypography.font(.subheadline, family: .weeklyPixel))
@@ -259,10 +259,48 @@ struct WeatherAlertSettings: View {
                                     requiresSelection: false) { region, _ in draft.region = region }
             }
         }
+        .alert("날씨 알림 권한이 필요해요", isPresented: $permissionDenied) {
+            Button("알림 설정 열기") {
+                guard let url = URL(string: UIApplication.openNotificationSettingsURLString) else { return }
+                awaitingSettings = true
+                openURL(url) { if !$0 { awaitingSettings = false } }
+            }
+            Button("취소", role: .cancel) { deniedPeriod = nil }
+        } message: {
+            Text("아침·저녁 알림을 받으려면 iPhone 설정에서 웨더후드 알림을 허용해 주세요.")
+        }
+        .onChange(of: phase) { _, newPhase in
+            guard newPhase == .active, awaitingSettings else { return }
+            awaitingSettings = false
+            Task {
+                let status = await UNUserNotificationCenter.current().notificationSettings().authorizationStatus
+                if status == .authorized || status == .provisional || status == .ephemeral {
+                    if let deniedPeriod { draft[keyPath: deniedPeriod] = true }
+                    message = nil
+                }
+                deniedPeriod = nil
+            }
+        }
         .onAppear {
             draft = alerts.plan
             if draft.region == nil { draft.region = WeatherNotifications.selectedRegion }
         }
+    }
+
+    private func period(_ key: WritableKeyPath<WeatherAlertPlan, Bool>) -> Binding<Bool> {
+        Binding(get: { draft[keyPath: key] }, set: { enabled in
+            guard enabled else { draft[keyPath: key] = false; return }
+            Task {
+                do {
+                    if try await alerts.requestAuthorizationIfNeeded() {
+                        draft[keyPath: key] = true
+                    } else {
+                        deniedPeriod = key
+                        permissionDenied = true
+                    }
+                } catch { message = error.localizedDescription }
+            }
+        })
     }
 
     private func timePicker(_ label: String, minute: Binding<Int>) -> some View {
@@ -289,10 +327,22 @@ struct WeatherTestPushButton: View {
         Button("이 iPhone에 테스트 알림 보내기") {
             status = nil
             permissionDenied = false
-            if let session = WeatherSession.current() {
-                send(using: session)
-            } else {
-                showsLogin = true
+            sending = true
+            Task {
+                do {
+                    let authorized = try await alerts.requestAuthorizationIfNeeded()
+                    sending = false
+                    if !authorized {
+                        permissionDenied = true
+                    } else if let session = WeatherSession.current() {
+                        send(using: session)
+                    } else {
+                        showsLogin = true
+                    }
+                } catch {
+                    sending = false
+                    status = error.localizedDescription
+                }
             }
         }
         .font(WeatherhoodTypography.font(.subheadline, weight: .bold, family: .weeklyPixel))
@@ -303,10 +353,15 @@ struct WeatherTestPushButton: View {
                 send(using: session)
             }
         }
-        if let status { Text(status).font(WeatherhoodTypography.font(.footnote)) }
-        if permissionDenied, let url = URL(string: UIApplication.openNotificationSettingsURLString) {
-            Button("iPhone 알림 설정 열기") { openURL(url) }
+        .alert("테스트 알림 권한이 필요해요", isPresented: $permissionDenied) {
+            Button("알림 설정 열기") {
+                if let url = URL(string: UIApplication.openNotificationSettingsURLString) { openURL(url) }
+            }
+            Button("취소", role: .cancel) {}
+        } message: {
+            Text("이 iPhone으로 테스트 알림을 받으려면 웨더후드 알림을 허용해 주세요.")
         }
+        if let status { Text(status).font(WeatherhoodTypography.font(.footnote)) }
     }
 
     private func send(using session: WeatherSession) {

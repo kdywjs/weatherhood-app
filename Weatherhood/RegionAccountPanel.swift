@@ -32,80 +32,163 @@ struct WeatherSession: Codable, Sendable {
             status = SecItemUpdate(Self.key as CFDictionary, [kSecValueData as String: data] as CFDictionary)
         }
         guard status == errSecSuccess else { throw NSError(domain: NSOSStatusErrorDomain, code: Int(status)) }
+        NotificationCenter.default.post(name: .weatherSessionChanged, object: nil)
     }
 
-    static func clear() { SecItemDelete(key as CFDictionary) }
+    static func clear() {
+        SecItemDelete(key as CFDictionary)
+        NotificationCenter.default.post(name: .weatherSessionChanged, object: nil)
+    }
 }
 
-private struct SavedRegions: Decodable { let items: [WeatherRegion] }
+extension Notification.Name {
+    static let weatherSessionChanged = Self("weather.session.changed")
+}
+
 private struct LoginChallenge: Decodable { let challengeId: String; let nonce: String; let expiresAt: String }
 
-struct RegionAccountPanel: View {
+struct SavedRegionManagementView: View {
     let api: WeatherAPI
-    let selected: WeatherRegion?
-    let choose: (WeatherRegion) -> Void
-    @State private var items: [WeatherRegion] = []
-    @State private var pending: WeatherRegion?
-    @State private var loading = false
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var phase
+    @State private var session = WeatherSession.current()
+    @State private var regions: SavedRegions?
     @State private var message: String?
+    @State private var busy = false
+    @State private var searching = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text("내 지역").font(WeatherhoodTypography.font(.footnote, weight: .bold, family: .weeklyPixel))
-            ForEach(items) { item in
-                Button { choose(item) } label: {
-                    HStack {
-                        Text(item.headerName)
-                        Spacer()
-                        if item.id == selected?.id { Text("선택 중") }
-                    }.frame(minHeight: 44).contentShape(Rectangle())
+        NavigationStack {
+            Group {
+                if session == nil {
+                    VStack(alignment: .leading, spacing: 16) {
+                        Text("저장한 동네를 관리하려면 로그인해 주세요.")
+                        AppleLoginButton(api: api) { session = $0 }
+                    }
+                    .padding()
+                } else {
+                    List {
+                        if let regions {
+                            Section("저장 지역") {
+                                if regions.items.isEmpty { Text("저장한 지역이 없어요.") }
+                                ForEach(Array(regions.items.enumerated()), id: \.element.id) { index, item in
+                                    HStack {
+                                        Text(item.headerName)
+                                            .accessibilityLabel(item.name)
+                                        Spacer()
+                                        Menu {
+                                            Button("위로 이동") { move(index, by: -1) }.disabled(index == 0)
+                                            Button("아래로 이동") { move(index, by: 1) }
+                                                .disabled(index == regions.items.count - 1)
+                                            Button("삭제", role: .destructive) { change(.remove(item.id)) }
+                                        } label: {
+                                            Image(systemName: "ellipsis.circle").frame(minWidth: 44, minHeight: 44)
+                                        }
+                                        .accessibilityLabel("\(item.headerName) 관리")
+                                    }
+                                    .swipeActions(allowsFullSwipe: false) {
+                                        Button("삭제", role: .destructive) { change(.remove(item.id)) }
+                                    }
+                                }
+                                .onMove { source, destination in
+                                    var ids = regions.items.map(\.id)
+                                    ids.move(fromOffsets: source, toOffset: destination)
+                                    change(.reorder(ids))
+                                }
+                                Button("지역 검색·추가") { searching = true }.disabled(regions.items.count >= 10)
+                            }
+                            Section("앱을 열 때 볼 기본 지역") {
+                                Picker("기본 지역", selection: Binding(
+                                    get: { regions.defaultLocation.region?.id },
+                                    set: { change(.setDefault($0)) }
+                                )) {
+                                    Text("현재 위치").tag(nil as String?)
+                                    ForEach(regions.items) { item in Text(item.headerName).tag(Optional(item.id)) }
+                                }
+                                .pickerStyle(.menu)
+                            }
+                        }
+                        if let message { Text(message).accessibilityLabel("지역 관리 안내, " + message) }
+                        if busy { ProgressView() }
+                        if regions == nil, !busy {
+                            Button("다시 불러오기") { change(nil) }
+                        }
+                    }
+                    .disabled(busy)
                 }
             }
-            if let selected, !items.contains(where: { $0.id == selected.id }) {
-                Button("내 지역에 저장") {
-                    if let session = WeatherSession.current() {
-                        Task { await update(session, saving: selected) }
-                    } else { pending = selected }
+            .font(WeatherhoodTypography.font(.body, family: .weeklyPixel))
+            .navigationTitle("저장 지역 관리")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("닫기") { dismiss() } }
+                if (regions?.items.count ?? 0) > 1 {
+                    ToolbarItem(placement: .primaryAction) { EditButton().disabled(busy) }
                 }
-                .frame(minHeight: 44)
-                .foregroundStyle(WeeklyPixel.accent)
-                .disabled(loading)
-            } else if selected == nil && items.isEmpty && !loading {
-                Text("날씨를 볼 지역을 먼저 선택해 주세요.")
             }
-            if loading { ProgressView() }
-            if let message { Text(message).font(WeatherhoodTypography.font(.footnote)) }
+            .sheet(isPresented: $searching) {
+                WeatherRegionSearch(api: api, region: nil, recentRegions: []) { region, _ in
+                    change(.add(region.id))
+                }
+            }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .task { if let session = WeatherSession.current() { await update(session) } }
-        .sheet(item: $pending) { region in
-            AppleLoginView(api: api, region: region) { session in
-                pending = nil
-                Task { await update(session, saving: region) }
-            }
+        .task(id: session?.accessToken) {
+            regions = nil
+            guard let session else { return }
+            await perform(nil, session: session)
+        }
+        .task(id: session?.expiresAt) {
+            guard let expiry = session.flatMap({ WeatherClock.instant($0.expiresAt) }) else { return }
+            do { try await Task.sleep(for: .seconds(max(0, expiry.timeIntervalSinceNow))) } catch { return }
+            session = WeatherSession.current()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .weatherSessionChanged)) { _ in
+            session = WeatherSession.current()
+        }
+        .onChange(of: phase) { _, value in
+            if value == .active { session = WeatherSession.current() }
         }
     }
 
-    @MainActor private func update(_ session: WeatherSession, saving region: WeatherRegion? = nil) async {
-        guard !loading else { return }
-        loading = true
-        defer { loading = false }
+    private func move(_ index: Int, by offset: Int) {
+        guard var ids = regions?.items.map(\.id), ids.indices.contains(index + offset) else { return }
+        ids.swapAt(index, index + offset)
+        change(.reorder(ids))
+    }
+
+    private func change(_ operation: SavedRegionChange?) {
+        guard !busy else { return }
+        guard let session = WeatherSession.current() else {
+            self.session = nil
+            return
+        }
+        Task { await perform(operation, session: session) }
+    }
+
+    @MainActor private func perform(_ operation: SavedRegionChange?, session: WeatherSession) async {
+        guard !busy else { return }
+        busy = true
+        defer { busy = false }
         message = nil
         do {
-            let response: SavedRegions
-            if let region {
-                response = try await api.accountRequest("me/regions/" + region.id, method: "PUT", token: session.accessToken)
+            let result: SavedRegions
+            if let operation {
+                let updated = try await api.changeSavedRegions(operation, token: session.accessToken)
+                result = updated.regions
+                message = updated.conflict?.message
             } else {
-                response = try await api.accountRequest("me/regions", token: session.accessToken)
+                result = try await api.savedRegions(token: session.accessToken)
             }
-            items = response.items
+            guard WeatherSession.current()?.accessToken == session.accessToken else {
+                self.session = WeatherSession.current()
+                return
+            }
+            regions = result
         } catch {
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled, self.session?.accessToken == session.accessToken else { return }
             if (error as? WeatherAPIError)?.code == "AUTH001" {
-                WeatherSession.clear()
-                items = []
-                message = "로그인 기간이 끝났어요. 다시 로그인해 주세요."
-                pending = region
+                if WeatherSession.current()?.accessToken == session.accessToken { WeatherSession.clear() }
+                self.session = WeatherSession.current()
             } else { message = LiveWeatherStore.message(error) }
         }
     }

@@ -3,16 +3,19 @@ import SwiftUI
 struct ContentView: View {
     @StateObject private var live = LiveWeatherStore()
     @State private var showsProfile = false
+    @State private var showsRegionManagement = false
     @State private var weather = MainWeatherState()
     @State private var profileWeather: (scene: WeatherScene, temperature: Int?, preview: Bool, asset: String)?
 
     var body: some View {
         NavigationStack {
-            MainWeatherView(state: $weather, onProfile: openProfile, live: live)
+            MainWeatherView(state: $weather, onProfile: openProfile, live: live,
+                            onManageRegions: { showsRegionManagement = true },
+                            regionManagementPresented: showsRegionManagement)
             .toolbar(.hidden, for: .navigationBar)
             .navigationDestination(isPresented: $showsProfile) {
                     ProfileView(
-                        live: live,
+                        onManageRegions: { showsRegionManagement = true },
                         scene: profileWeather?.scene ?? WeatherScene.forecast(weather.selectedForecast.condition, minute: weather.minute),
                         temperature: profileWeather?.temperature,
                         backgroundAsset: profileWeather?.asset ?? "PixelPlanetDayOvercast",
@@ -20,6 +23,7 @@ struct ContentView: View {
                     )
             }
         }
+        .sheet(isPresented: $showsRegionManagement) { SavedRegionManagementView(api: live.api) }
         .tint(.accentColor)
         #if DEBUG
         .task {
@@ -47,13 +51,8 @@ private enum ProfilePalette {
     static let muted = Color(red: 116 / 255, green: 108 / 255, blue: 139 / 255)
 }
 
-private enum ProfileAccountAction: String, Identifiable {
-    case savedRegions, defaultRegion, manageAccount
-    var id: Self { self }
-}
-
 private struct ProfileView: View {
-    @ObservedObject var live: LiveWeatherStore
+    let onManageRegions: () -> Void
     let scene: WeatherScene
     let temperature: Int?
     let backgroundAsset: String
@@ -64,10 +63,9 @@ private struct ProfileView: View {
     @Environment(\.scenePhase) private var scenePhase
     @State private var session = WeatherSession.current()
     @State private var showsWeatherAlerts = false
-    @State private var pendingAction: ProfileAccountAction?
-    @State private var authenticatedAction: ProfileAccountAction?
+    @State private var showsAccountLogin = false
+    @State private var openAccountAfterLogin = false
     @State private var showsAccount = false
-    @State private var showsRegions = false
     @State private var editingName = false
     @State private var draftName = ""
     @State private var notice = ""
@@ -84,8 +82,7 @@ private struct ProfileView: View {
                     avatarBanner
                     VStack(alignment: .leading, spacing: 32) {
                         section("내 날씨") {
-                            row("관심 지역 관리", icon: "star") { requireLogin(for: .savedRegions) }
-                            row("기본 지역", icon: "mappin.and.ellipse") { requireLogin(for: .defaultRegion) }
+                            row("저장 지역 관리", icon: "star", action: onManageRegions)
                         }
                         section("내 설정") {
                             row("알림 설정", icon: "bell") { showsWeatherAlerts = true }
@@ -110,7 +107,11 @@ private struct ProfileView: View {
                             rowLabel("앱 버전", icon: "info.circle", value: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "—")
                         }
                         VStack(spacing: 0) {
-                            row("계정 관리", icon: "person.crop.circle") { requireLogin(for: .manageAccount) }
+                            row("계정 관리", icon: "person.crop.circle") {
+                                session = WeatherSession.current()
+                                if session == nil { showsAccountLogin = true }
+                                else { showsAccount = true }
+                            }
                             if session != nil {
                                 row("로그아웃", icon: "rectangle.portrait.and.arrow.right", showsChevron: false) {
                                     Task { await logOut() }
@@ -146,6 +147,7 @@ private struct ProfileView: View {
         .tint(ProfilePalette.ink)
         .background(MinimalBackButton(disablesSwipeBack: true))
         .onAppear { session = WeatherSession.current() }
+        .onReceive(NotificationCenter.default.publisher(for: .weatherSessionChanged)) { _ in session = WeatherSession.current() }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active { session = WeatherSession.current() }
         }
@@ -156,17 +158,17 @@ private struct ProfileView: View {
             session = WeatherSession.current()
         }
         .sheet(isPresented: $showsWeatherAlerts) { WeatherAlertSettings() }
-        .sheet(isPresented: $showsRegions) {
-            WeatherRegionSearch(api: live.api, region: live.region, recentRegions: live.recentRegions) { region, remember in
-                live.select(region, rememberInHistory: remember)
-            }
-        }
         .navigationDestination(isPresented: $showsAccount) { AccountPrototypeView() }
-        .sheet(item: $pendingAction, onDismiss: resumeAfterLogin) { action in
+        .sheet(isPresented: $showsAccountLogin, onDismiss: {
+            if openAccountAfterLogin {
+                openAccountAfterLogin = false
+                showsAccount = true
+            }
+        }) {
             AppleLoginView(api: WeatherAPI()) { saved in
                 session = saved
-                authenticatedAction = action
-                pendingAction = nil
+                openAccountAfterLogin = true
+                showsAccountLogin = false
             }
         }
         .alert("안내", isPresented: $showsNotice) { Button("확인", role: .cancel) {} } message: { Text(notice) }
@@ -241,26 +243,6 @@ private struct ProfileView: View {
             .pixelPanel(fill: PixelPalette.lavender.opacity(0.5))
         }.buttonStyle(.plain)
     }
-    private func requireLogin(for action: ProfileAccountAction) {
-        session = WeatherSession.current()
-        if session == nil { pendingAction = action }
-        else { open(action) }
-    }
-
-    private func resumeAfterLogin() {
-        guard let action = authenticatedAction else { return }
-        authenticatedAction = nil
-        open(action)
-    }
-
-    private func open(_ action: ProfileAccountAction) {
-        switch action {
-        case .manageAccount: showsAccount = true
-        case .savedRegions: showsRegions = true
-        case .defaultRegion: inform("기본 지역 저장은 준비 중이에요. 메인에서 조회할 지역을 선택할 수 있어요.")
-        }
-    }
-
     @MainActor private func logOut() async {
         guard let session = WeatherSession.current() else {
             self.session = nil
