@@ -6,6 +6,18 @@ struct WeatherRegion: Codable, Identifiable, Equatable, Sendable {
     let name: String
     var shortName: String? = nil
     var displayAddress: String? = nil
+
+    var headerName: String {
+        let parts = (displayAddress ?? name).split(whereSeparator: { $0.isWhitespace })
+        guard let locality = parts.last else { return shortName ?? name }
+        guard let municipality = parts.dropLast().last else { return String(locality) }
+        // Older saved regions can contain a joined municipality, e.g. 안산시상록구.
+        var district = String(municipality)
+        if district.hasSuffix("구"), let division = district.firstIndex(of: "시"), division != district.startIndex {
+            district = String(district[district.index(after: division)...])
+        }
+        return district + " " + locality
+    }
 }
 struct RegionResults: Decodable, Sendable {
     let items: [WeatherRegion]
@@ -212,7 +224,25 @@ struct WeatherAPI: Sendable {
         var components = URLComponents(url: baseURL.appendingPathComponent("api/v1/" + path), resolvingAgainstBaseURL: false)!
         components.queryItems = query.isEmpty ? nil : query
         guard let url = components.url else { throw URLError(.badURL) }
-        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 20)
+        let request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 20)
+        return try await send(request)
+    }
+
+    func accountRequest<T: Decodable & Sendable>(_ path: String, method: String = "GET",
+                                                  token: String? = nil, body: [String: String]? = nil) async throws -> T {
+        var request = URLRequest(url: baseURL.appendingPathComponent("api/v1/" + path),
+                                 cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 20)
+        request.httpMethod = method
+        if let token { request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization") }
+        if let body {
+            request.httpBody = try JSONEncoder().encode(body)
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        }
+        return try await send(request)
+    }
+
+    private func send<T: Decodable & Sendable>(_ original: URLRequest) async throws -> T {
+        var request = original
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         let (data, response) = try await session.data(for: request)
         try Task.checkCancellation()

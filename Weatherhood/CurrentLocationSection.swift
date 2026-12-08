@@ -125,10 +125,19 @@ struct CurrentLocationSection: View {
     @Environment(\.openURL) private var openURL
 
     var body: some View {
-        Section {
+        VStack(alignment: .leading, spacing: 8) {
             switch lookup.state {
             case .idle:
-                Button(action: start) { Label("현재 위치로 날씨 보기", systemImage: "location") }
+                Button(action: start) {
+                    HStack(spacing: 10) {
+                        PixelIcon(name: "location", size: 20)
+                        Text("현재 위치로 날씨 보기")
+                        Spacer()
+                        PixelIcon(name: "chevron.right", size: 16)
+                    }
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
+                }
             case .authorizing, .locating, .resolving:
                 ProgressView("현재 위치 확인 중")
                 Button("취소", action: lookup.cancel)
