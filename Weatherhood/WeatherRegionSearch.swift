@@ -1,4 +1,5 @@
 import SwiftUI
+import CoreLocation
 
 struct WeatherRegionSearch: View {
     let api: WeatherAPI
@@ -6,8 +7,11 @@ struct WeatherRegionSearch: View {
     let recentRegions: [WeatherRegion]
     var requiresSelection = false
     var onSelect: (WeatherRegion, Bool) -> Void
-    @Environment(\.dismiss) private var dismiss
+    var offersCurrentLocation = true
     @StateObject private var location = CurrentLocationLookup()
+    @Environment(\.dismiss) private var dismiss
+    var onSave: ((WeatherRegion) -> Void)? = nil
+    var savedIDs: Set<String> = []
     @FocusState private var searchFocused: Bool
     @State private var query = ""
     @State private var items: [WeatherRegion] = []
@@ -22,7 +26,7 @@ struct WeatherRegionSearch: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 HStack {
-                    Text("지역 선택")
+                    Text("지역 검색")
                         .font(WeatherhoodTypography.font(.title, weight: .bold, family: .weeklyPixel))
                         .accessibilityAddTraits(.isHeader)
                     Spacer()
@@ -61,36 +65,20 @@ struct WeatherRegionSearch: View {
                         .allowsHitTesting(false)
                 }
 
-                if search.isEmpty, let region {
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("선택한 지역").font(WeatherhoodTypography.font(.caption, family: .weeklyPixel))
-                        Text(region.headerName).font(WeatherhoodTypography.font(.title2, weight: .bold, family: .weeklyPixel))
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.vertical, 4)
-                    Divider()
-                }
-                if search.isEmpty && !searchFocused {
-                    RegionAccountPanel(api: api, selected: region) { item in
-                        location.cancel()
-                        onSelect(item, true)
-                        dismiss()
-                    }
-                    Divider()
+                if search.isEmpty, !recentRegions.isEmpty {
                     previousRegions
-                    Divider()
                 }
-                CurrentLocationSection(lookup: location) {
-                    searchFocused = false
-                    location.start(api: api) { region in
-                        onSelect(region, false)
-                        dismiss()
+                if offersCurrentLocation, search.isEmpty {
+                    CurrentLocationSection(lookup: location) {
+                        location.start(api: api) { region in
+                            onSelect(region, false)
+                            dismiss()
+                        }
+                    } search: {
+                        location.cancel()
+                        searchFocused = true
                     }
-                } search: {
-                    location.cancel()
-                    searchFocused = true
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
             }
             .padding(22)
         }
@@ -100,8 +88,10 @@ struct WeatherRegionSearch: View {
         .font(WeatherhoodTypography.font(.subheadline, family: .weeklyPixel))
         .foregroundStyle(WeeklyPixel.ink)
         .tint(WeeklyPixel.accent)
-        .onChange(of: searchFocused) { _, focused in if focused { location.cancel() } }
         .onDisappear { location.cancel() }
+        .onChange(of: searchFocused) { _, focused in
+            if focused { location.cancel() }
+        }
         .task(id: search) {
             items = []; hasNext = false; page = 0; error = nil
             loading = false; completedSearch = nil
@@ -122,7 +112,6 @@ struct WeatherRegionSearch: View {
             ForEach(alternatives) { item in
                 Divider()
                 Button {
-                    location.cancel()
                     onSelect(item, true)
                     dismiss()
                 } label: {
@@ -152,20 +141,31 @@ struct WeatherRegionSearch: View {
                 Text(search.count < 2 ? "두 글자 이상 입력해 주세요." : "100자 이하로 입력해 주세요.").padding(.vertical, 14)
             } else {
                 ForEach(items) { item in
-                    Button {
-                        location.cancel()
-                        onSelect(item, true)
-                        dismiss()
-                    } label: {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(item.shortName ?? item.headerName)
-                                .font(WeatherhoodTypography.font(.headline, weight: .bold, family: .weeklyPixel))
-                            Text(item.displayAddress ?? item.name)
-                                .font(WeatherhoodTypography.font(.subheadline))
+                    HStack {
+                        Button {
+                            onSelect(item, true)
+                            dismiss()
+                        } label: {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(item.shortName ?? item.headerName)
+                                    .font(WeatherhoodTypography.font(.headline, weight: .bold, family: .weeklyPixel))
+                                Text(item.displayAddress ?? item.name)
+                                    .font(WeatherhoodTypography.font(.subheadline))
+                            }
+                            .padding(.vertical, 10)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .contentShape(Rectangle())
                         }
-                        .padding(.vertical, 10)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .contentShape(Rectangle())
+                        if let onSave {
+                            if savedIDs.contains(item.id) {
+                                Text("저장됨").font(WeatherhoodTypography.font(.caption))
+                            } else {
+                                Button { onSave(item) } label: {
+                                    Image(systemName: "bookmark").frame(width: 44, height: 44)
+                                }
+                                .accessibilityLabel("\(item.headerName) 내 지역에 저장")
+                            }
+                        }
                     }
                     Divider()
                 }
@@ -197,5 +197,156 @@ struct WeatherRegionSearch: View {
             self.error = LiveWeatherStore.message(error)
         }
         loading = false
+    }
+}
+
+struct WeatherRegionPicker: View {
+    @ObservedObject var live: LiveWeatherStore
+    let autoLocate: Bool
+    let select: (WeatherRegion, Bool) -> Void
+    let manage: () -> Void
+    @Environment(\.dismiss) private var dismiss
+    @StateObject private var location = CurrentLocationLookup()
+    @State private var searching = false
+    @State private var interacted = false
+    @State private var saved: [WeatherRegion] = []
+    @State private var loading = false
+    @State private var saving = false
+    @State private var loadError: String?
+    @State private var saveError: String?
+    @State private var loginForRegion: WeatherRegion?
+
+    private var gpsTitle: String {
+        guard live.followsCurrentLocation, let region = live.region else { return "현재 위치" }
+        return "현재 위치 · " + region.headerName
+    }
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    HStack {
+                        Text("지역 선택")
+                            .font(WeatherhoodTypography.font(.title, weight: .bold, family: .weeklyPixel))
+                            .accessibilityAddTraits(.isHeader)
+                        Spacer()
+                        if live.region != nil {
+                            Button { dismiss() } label: {
+                                PixelIcon(name: "xmark", size: 18).frame(width: 44, height: 44)
+                            }
+                            .accessibilityLabel("지역 선택 닫기")
+                        }
+                    }
+                    CurrentLocationSection(lookup: location, title: gpsTitle, isSelected: live.followsCurrentLocation) {
+                        interacted = true
+                        location.start(api: live.api) { select($0, true) }
+                    } search: { showSearch() }
+                    Divider()
+                    if !saved.isEmpty || loading || loadError != nil {
+                        Text("저장한 지역")
+                            .font(WeatherhoodTypography.font(.footnote, weight: .bold, family: .weeklyPixel))
+                            .accessibilityAddTraits(.isHeader)
+                    }
+                    ForEach(saved) { item in
+                        let isSelected = !live.followsCurrentLocation && item.id == live.region?.id
+                        Button { interacted = true; location.cancel(); select(item, false) } label: {
+                            HStack {
+                                Text(item.headerName)
+                                Spacer()
+                                if isSelected { Image(systemName: "checkmark") }
+                            }
+                            .frame(minHeight: 44)
+                            .contentShape(Rectangle())
+                        }
+                        .accessibilityLabel(item.displayAddress ?? item.name)
+                        .accessibilityAddTraits(isSelected ? .isSelected : [])
+                    }
+                    if loading { ProgressView("저장 지역 확인 중") }
+                    if let loadError {
+                        Text(loadError)
+                        Button("다시 불러오기") { Task { await loadSaved() } }.frame(minHeight: 44)
+                    }
+                    Button { showSearch() } label: {
+                        Label("다른 지역 검색", systemImage: "magnifyingglass").frame(minHeight: 44)
+                    }
+                    Divider()
+                    Button("지역 관리") { interacted = true; location.cancel(); manage() }.frame(minHeight: 44)
+                }
+                .padding(22)
+            }
+            .navigationDestination(isPresented: $searching) {
+                WeatherRegionSearch(api: live.api, region: live.region, recentRegions: live.recentRegions,
+                                    onSelect: { region, _ in select(region, false) },
+                                    offersCurrentLocation: false, onSave: { region in
+                                        if let session = WeatherSession.current() { Task { await save(region, using: session) } }
+                                        else { loginForRegion = region }
+                                    }, savedIDs: Set(saved.map(\.id)))
+                    .navigationBarBackButtonHidden()
+                    .disabled(saving)
+            }
+            .background(WeeklyPixel.paper.ignoresSafeArea())
+        }
+        .font(WeatherhoodTypography.font(.body, family: .weeklyPixel))
+        .foregroundStyle(WeeklyPixel.ink)
+        .tint(WeeklyPixel.accent)
+        .buttonStyle(.plain)
+        .preferredColorScheme(.light)
+        .interactiveDismissDisabled(live.region == nil)
+        .sheet(item: $loginForRegion) { region in
+            AppleLoginView(api: live.api, region: region) { session in
+                loginForRegion = nil
+                Task { await save(region, using: session) }
+            }
+        }
+        .alert("지역 저장", isPresented: Binding(get: { saveError != nil }, set: { if !$0 { saveError = nil } })) {
+            Button("확인", role: .cancel) {}
+        } message: { Text(saveError ?? "") }
+        .task { await loadSaved() }
+        .task {
+            guard autoLocate else { return }
+            let status = await CurrentLocationPermission.shared.requestIfNeeded()
+            guard !Task.isCancelled, !interacted, status == .authorizedWhenInUse || status == .authorizedAlways else { return }
+            location.start(api: live.api) { select($0, true) }
+        }
+        .onDisappear { location.cancel() }
+    }
+
+    private func showSearch() {
+        interacted = true
+        location.cancel()
+        searching = true
+    }
+
+    private func loadSaved() async {
+        guard !loading else { return }
+        loadError = nil
+        guard let session = WeatherSession.current() else { saved = []; return }
+        loading = true
+        defer { loading = false }
+        do {
+            let result = try await live.api.savedRegions(token: session.accessToken)
+            guard !Task.isCancelled, session.accessToken == WeatherSession.current()?.accessToken else { return }
+            saved = result.items
+        } catch {
+            guard !Task.isCancelled else { return }
+            if (error as? WeatherAPIError)?.code == "AUTH001" { WeatherSession.clear(); saved = [] }
+            else { loadError = LiveWeatherStore.message(error) }
+        }
+    }
+
+    private func save(_ region: WeatherRegion, using session: WeatherSession) async {
+        guard !saving else { return }
+        saving = true
+        defer { saving = false }
+        do {
+            saved = try await live.api.saveRegion(region.id, token: session.accessToken).items
+        } catch {
+            guard !Task.isCancelled else { return }
+            if (error as? WeatherAPIError)?.code == "AUTH001" {
+                WeatherSession.clear()
+                saved = []
+                loginForRegion = region
+            } else { saveError = LiveWeatherStore.message(error) }
+        }
     }
 }

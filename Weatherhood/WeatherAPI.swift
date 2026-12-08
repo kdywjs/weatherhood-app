@@ -19,6 +19,22 @@ struct WeatherRegion: Codable, Identifiable, Equatable, Sendable {
         return district + " " + locality
     }
 }
+struct SavedRegions: Decodable, Sendable {
+    struct DefaultLocation: Decodable, Sendable {
+        let type: String
+        let region: WeatherRegion?
+    }
+    let items: [WeatherRegion]
+    let defaultLocation: DefaultLocation
+}
+
+enum SavedRegionChange {
+    case add(String)
+    case remove(String)
+    case reorder([String])
+    case setDefault(String?)
+}
+
 struct RegionResults: Decodable, Sendable {
     let items: [WeatherRegion]
     let page: Int
@@ -230,12 +246,17 @@ struct WeatherAPI: Sendable {
 
     func accountRequest<T: Decodable & Sendable>(_ path: String, method: String = "GET",
                                                   token: String? = nil, body: [String: String]? = nil) async throws -> T {
+        try await accountRequest(path, method: method, token: token, encodedBody: body.map { try JSONEncoder().encode($0) })
+    }
+
+    private func accountRequest<T: Decodable & Sendable>(_ path: String, method: String,
+                                                          token: String?, encodedBody: Data?) async throws -> T {
         var request = URLRequest(url: baseURL.appendingPathComponent("api/v1/" + path),
                                  cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 20)
         request.httpMethod = method
         if let token { request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization") }
-        if let body {
-            request.httpBody = try JSONEncoder().encode(body)
+        if let encodedBody {
+            request.httpBody = encodedBody
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         }
         return try await send(request)
@@ -257,6 +278,38 @@ struct WeatherAPI: Sendable {
     func regions(_ query: String, page: Int = 0) async throws -> RegionResults {
         try await get("regions", query: [.init(name: "query", value: query), .init(name: "page", value: String(page))])
     }
+    func savedRegions(token: String) async throws -> SavedRegions {
+        try await accountRequest("me/regions", token: token)
+    }
+
+    func saveRegion(_ id: String, token: String) async throws -> SavedRegions {
+        try await accountRequest("me/regions/" + id, method: "PUT", token: token)
+    }
+
+    /// Conflicting edits on another device return the authoritative list for review.
+    func changeSavedRegions(_ change: SavedRegionChange, token: String) async throws
+        -> (regions: SavedRegions, conflict: WeatherAPIError?) {
+        let regions: SavedRegions
+        do {
+            switch change {
+            case .add(let id):
+                regions = try await saveRegion(id, token: token)
+            case .remove(let id):
+                regions = try await accountRequest("me/regions/" + id, method: "DELETE", token: token)
+            case .reorder(let ids):
+                let body = try JSONEncoder().encode(["regionIds": ids])
+                regions = try await accountRequest("me/regions/order", method: "PUT", token: token, encodedBody: body)
+            case .setDefault(let id):
+                let body: [String: String?] = ["type": id == nil ? "current_location" : "saved_region", "regionId": id]
+                regions = try await accountRequest("me/default-location", method: "PUT", token: token,
+                                                   encodedBody: JSONEncoder().encode(body))
+            }
+            return (regions, nil)
+        } catch let error as WeatherAPIError where ["REGION004", "REGION005", "REGION006"].contains(error.code) {
+            return (try await savedRegions(token: token), error)
+        }
+    }
+
     func today(_ regionID: String) async throws -> TodayWeather {
         try await get("weather/today", query: [.init(name: "regionId", value: regionID)])
     }

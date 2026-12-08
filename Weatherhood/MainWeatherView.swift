@@ -1,12 +1,20 @@
 import SwiftUI
 import Combine
 import SpriteKit
+import CoreLocation
 
 /// Approved planet backgrounds; weather animation remains in SpriteKit.
 struct MainWeatherView: View {
     @Binding var state: MainWeatherState
     var onProfile: (WeatherScene, Int?, Bool, String) -> Void = { _, _, _, _ in }
     @ObservedObject var live: LiveWeatherStore
+    var onManageRegions: () -> Void = {}
+    var regionManagementPresented = false
+    @State private var autoLocateInPicker = false
+    @State private var launchLocationRestored = false
+    @StateObject private var passiveLocation = CurrentLocationLookup()
+    @State private var openManagementAfterPicker = false
+    @State private var regionPickerOpened = false
     @State private var showsRegionSearch = false
     @State private var followsCurrentTime = true
     @State private var selectedForecastDate: String?
@@ -113,7 +121,7 @@ struct MainWeatherView: View {
         min(1, max(0, (showsWeekly ? 1 : 0) + switcherDrag))
     }
 
-    var body: some View {
+    private var weatherCanvas: some View {
         GeometryReader { geometry in
             let height = max(0, geometry.size.height)
             Group {
@@ -134,7 +142,7 @@ struct MainWeatherView: View {
             .accessibilityHidden(showsWeekly)
             .overlay(alignment: .top) {
                 WeatherInfoView(live: live, presentation: weeklyPresentation, isPresented: showsWeekly,
-                                chooseRegion: { showsRegionSearch = true }, close: closeWeekly)
+                                chooseRegion: openRegionPicker, close: closeWeekly)
                     .padding(.top, typeSize.isAccessibilitySize ? 116 : 64)
                     .offset(x: geometry.size.width * (1 - weeklyProgress))
                     .allowsHitTesting(showsWeekly && switcherDrag == 0)
@@ -230,6 +238,10 @@ struct MainWeatherView: View {
         .alert(item: $notice) { item in
             Alert(title: Text(item.title), message: Text(item.message), dismissButton: .default(Text("확인")))
         }
+    }
+
+    var body: some View {
+        weatherCanvas
         .onReceive(clock) { now in
             guard scenePhase == .active else { return }
             live.refreshIfNeeded(now: now)
@@ -250,25 +262,30 @@ struct MainWeatherView: View {
             do { try await Task.sleep(for: .seconds(6)) } catch { return }
             characterSpeech = nil
         }
-        .sheet(isPresented: Binding(
-            get: { live.region == nil || showsRegionSearch },
-            set: { showsRegionSearch = $0 }
-        )) {
-            WeatherRegionSearch(api: live.api, region: live.region, recentRegions: live.recentRegions,
-                                requiresSelection: live.region == nil) { region, rememberInHistory in
-                effectPreview = false
-                resetToNow()
-                live.select(region, rememberInHistory: rememberInHistory)
+        .sheet(isPresented: $showsRegionSearch, onDismiss: {
+            if openManagementAfterPicker {
+                openManagementAfterPicker = false
+                onManageRegions()
+            }
+        }) {
+            WeatherRegionPicker(live: live, autoLocate: autoLocateInPicker) { region, usesGPS in
+                live.select(region, usingCurrentLocation: usesGPS)
+                showsRegionSearch = false
+            } manage: {
+                openManagementAfterPicker = true
+                showsRegionSearch = false
+            }
+        }
+        .onChange(of: regionManagementPresented) { _, presented in
+            if !presented, live.region == nil {
+                autoLocateInPicker = false
+                showsRegionSearch = true
             }
         }
         .task {
             guard !didStart else { return }
             didStart = true
             resetToNow()
-            if live.region != nil {
-                live.refresh()
-                return
-            }
             #if DEBUG || WEATHERHOOD_TESTING
             if let raw = ProcessInfo.processInfo.environment["WEATHERHOOD_SELECTED_MINUTE"], let minute = Int(raw), (0..<1440).contains(minute) {
                 scrub(minute)
@@ -281,11 +298,16 @@ struct MainWeatherView: View {
                 return
             }
             #endif
-            showsRegionSearch = true
+            if live.region != nil { live.refresh() }
+            await restoreLaunchLocation()
+            launchLocationRestored = true
         }
         .onChange(of: scenePhase) { _, phase in
             if phase != .active { state.pause(); characterSpeech = nil }
-            else { live.refreshIfNeeded() }
+            else {
+                live.refreshIfNeeded()
+                if launchLocationRestored, live.followsCurrentLocation, !showsRegionSearch, !regionManagementPresented { resolveCurrentRegion() }
+            }
         }
         .onDisappear { state.pause(); characterSpeech = nil }
         #if DEBUG || WEATHERHOOD_TESTING
@@ -515,8 +537,54 @@ struct MainWeatherView: View {
         }
         .frame(height: typeSize.isAccessibilitySize ? 104 : 52)
     }
+    private func openRegionPicker() {
+        state.pause()
+        regionPickerOpened = true
+        autoLocateInPicker = false
+        passiveLocation.cancel()
+        showsRegionSearch = true
+    }
+
+    // Only a cold launch reads the account default. A later foreground transition
+    // follows GPS only if the user is still viewing the current-location mode.
+    private func restoreLaunchLocation() async {
+        let revision = live.selectionRevision
+        var shouldUseGPS = live.region == nil || live.followsCurrentLocation
+        if let session = WeatherSession.current(),
+           let response = try? await live.api.savedRegions(token: session.accessToken),
+           WeatherSession.current()?.accessToken == session.accessToken {
+            guard !Task.isCancelled, !regionPickerOpened, live.selectionRevision == revision else { return }
+            if response.defaultLocation.type == "saved_region", let region = response.defaultLocation.region {
+                live.select(region)
+                return
+            }
+            shouldUseGPS = response.defaultLocation.type == "current_location"
+        }
+
+        guard !Task.isCancelled, !regionPickerOpened, live.selectionRevision == revision else { return }
+        if live.region == nil {
+            autoLocateInPicker = shouldUseGPS
+            showsRegionSearch = true
+        } else if shouldUseGPS {
+            let status = await CurrentLocationPermission.shared.requestIfNeeded()
+            guard !Task.isCancelled, !regionPickerOpened, live.selectionRevision == revision,
+                  status == .authorizedAlways || status == .authorizedWhenInUse else { return }
+            resolveCurrentRegion()
+        }
+    }
+
+    private func resolveCurrentRegion() {
+        let status = CurrentLocationPermission.shared.status
+        guard status == .authorizedAlways || status == .authorizedWhenInUse else { return }
+        let revision = live.selectionRevision
+        passiveLocation.start(api: live.api) { region in
+            guard live.selectionRevision == revision, !showsRegionSearch else { return }
+            live.select(region, usingCurrentLocation: true)
+        }
+    }
+
     private var locationButton: some View {
-        Button { state.pause(); showsRegionSearch = true } label: {
+        Button(action: openRegionPicker) {
             HStack(spacing: 3) {
                 Text(live.region?.headerName ?? "지역 선택")
                     .lineLimit(2)

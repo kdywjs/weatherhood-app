@@ -5,6 +5,7 @@ struct WeatherhoodApp: App {
     @UIApplicationDelegateAdaptor(WeatherPushDelegate.self) private var delegate
     @StateObject private var alerts = WeatherNotifications.shared
     @Environment(\.scenePhase) private var phase
+    @AppStorage("permissions.startupLocationCompleted") private var didRequestStartupLocation = false
 
     init() {
         WeatherhoodTypography.registerFonts()
@@ -23,7 +24,17 @@ struct WeatherhoodApp: App {
             .environmentObject(alerts)
             .font(WeatherhoodTypography.font())
             .onChange(of: phase, initial: true) { _, phase in
-                if phase == .active { Task { await alerts.handleAppActivation() } }
+                guard phase == .active else { return }
+                Task {
+                    if !didRequestStartupLocation {
+                        _ = await CurrentLocationPermission.shared.requestIfNeeded()
+                        didRequestStartupLocation = true
+                    }
+                    // Dismissing a system prompt can reactivate the scene. Continue
+                    // here or on that activation, never while another prompt is up.
+                    guard UIApplication.shared.applicationState == .active else { return }
+                    await alerts.handleAppActivation()
+                }
             }
         }
     }
