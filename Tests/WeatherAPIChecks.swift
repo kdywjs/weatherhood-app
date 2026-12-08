@@ -43,6 +43,9 @@ struct WeatherAPIChecks {
         ] {
             precondition(WeatherRegion(id: "test", name: address).headerName == expected)
         }
+        let searchedRegion = WeatherRegion(id: "test", name: "경기도 안산시상록구 일동",
+                                           shortName: "일동", displayAddress: "안산시 상록구 일동")
+        precondition(searchedRegion.headerName == "상록구 일동")
         for startHour in [0, 8, 23] {
             let start = WeatherClock.day("2026-12-31")!.addingTimeInterval(Double(startHour * 3600 + 1800))
             let hours = WeatherClock.hourlyWindow(from: start)

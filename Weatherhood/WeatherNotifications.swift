@@ -55,14 +55,13 @@ class WeatherPushDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCe
 }
 
 private enum PushError: LocalizedError {
-    case permission, registration, region, credential, login
+    case permission, registration, region, credential
     var errorDescription: String? {
         switch self {
         case .permission: "iPhone 설정에서 웨더후드 알림을 허용해 주세요."
         case .registration: "Apple에서 기기 등록을 확인하지 못했어요. 잠시 후 다시 시도해 주세요."
         case .region: "날씨를 받을 동네를 먼저 선택해 주세요."
         case .credential: "이 기기의 알림 설정을 열 수 없어요."
-        case .login: "테스트 알림은 마이페이지에서 Apple 로그인 후 보낼 수 있어요."
         }
     }
 }
@@ -75,6 +74,8 @@ final class WeatherNotifications: ObservableObject {
     @Published var route: WeatherAlertRoute?
     @Published private(set) var busy = false
     private let api = WeatherAPI()
+    private var permissionRequest: Task<Bool, Error>?
+    private var handlingActivation = false
     private var token: String?
     private var waiters: [UUID: CheckedContinuation<String, Error>] = [:]
 
@@ -98,9 +99,26 @@ final class WeatherNotifications: ObservableObject {
         }
     }
 
-    private func deviceToken() async throws -> String {
+    private func requestAuthorizationIfNeeded() async throws -> Bool {
         let center = UNUserNotificationCenter.current()
-        guard try await center.requestAuthorization(options: [.alert, .badge, .sound]) else { throw PushError.permission }
+        switch await center.notificationSettings().authorizationStatus {
+        case .authorized, .provisional, .ephemeral:
+            return true
+        case .notDetermined:
+            if let permissionRequest { return try await permissionRequest.value }
+            let request = Task { try await center.requestAuthorization(options: [.alert, .badge, .sound]) }
+            permissionRequest = request
+            defer { permissionRequest = nil }
+            return try await request.value
+        case .denied:
+            return false
+        @unknown default:
+            throw PushError.registration
+        }
+    }
+
+    private func deviceToken() async throws -> String {
+        guard try await requestAuthorizationIfNeeded() else { throw PushError.permission }
         if let token { return token }
         let id = UUID()
         return try await withCheckedThrowingContinuation { continuation in
@@ -164,25 +182,26 @@ final class WeatherNotifications: ObservableObject {
         plan = value
     }
 
-    func refreshRegistration() async {
-        guard plan.enabled, !busy else { return }
+    func handleAppActivation() async {
+        guard !handlingActivation else { return }
+        handlingActivation = true
+        defer { handlingActivation = false }
+        guard let authorized = try? await requestAuthorizationIfNeeded(), plan.enabled, !busy else { return }
         busy = true
         defer { busy = false }
         token = nil
-        let status = await UNUserNotificationCenter.current().notificationSettings().authorizationStatus
-        if status == .denied {
+        if authorized {
+            try? await sync(plan)
+        } else {
             var suspended = plan
             suspended.morning = false
             suspended.evening = false
             try? await sync(suspended)
-        } else if status == .authorized || status == .provisional {
-            try? await sync(plan)
         }
     }
 
     #if DEBUG || WEATHERHOOD_TESTING
-    func sendTest() async throws {
-        guard let session = WeatherSession.current() else { throw PushError.login }
+    func sendTest(using session: WeatherSession) async throws {
         var test = WeatherAlertPlan()
         test.region = plan.region ?? Self.selectedRegion
         let body = try await requestBody(test)
@@ -200,6 +219,7 @@ struct WeatherAlertSettings: View {
     @State private var draft = WeatherAlertPlan()
     @State private var choosing = false
     @State private var message: String?
+    @State private var permissionDenied = false
 
     var body: some View {
         NavigationStack {
@@ -216,14 +236,17 @@ struct WeatherAlertSettings: View {
                 Button("저장") {
                     Task {
                         do { try await alerts.save(draft); dismiss() }
-                        catch { message = error.localizedDescription }
+                        catch {
+                            message = error.localizedDescription
+                            permissionDenied = (error as? PushError) == .permission
+                        }
                     }
                 }
                 .font(WeatherhoodTypography.font(.body, weight: .bold, family: .weeklyPixel))
                 .disabled(alerts.busy || (draft.enabled && draft.region == nil))
                 if let message {
                     Text(message).font(WeatherhoodTypography.font(.body))
-                    if let url = URL(string: UIApplication.openSettingsURLString) {
+                    if permissionDenied, let url = URL(string: UIApplication.openNotificationSettingsURLString) {
                         Button("iPhone 알림 설정 열기") { openURL(url) }
                     }
                 }
@@ -256,23 +279,53 @@ struct WeatherAlertSettings: View {
 #if DEBUG || WEATHERHOOD_TESTING
 struct WeatherTestPushButton: View {
     @EnvironmentObject private var alerts: WeatherNotifications
+    @Environment(\.openURL) private var openURL
     @State private var sending = false
+    @State private var showsLogin = false
+    @State private var permissionDenied = false
     @State private var status: String?
 
     var body: some View {
         Button("이 iPhone에 테스트 알림 보내기") {
-            sending = true
-            Task {
-                defer { sending = false }
-                do {
-                    try await alerts.sendTest()
-                    status = "Apple이 테스트 알림을 접수했어요. 알림 센터에서 확인해 주세요."
-                } catch { status = error.localizedDescription }
+            status = nil
+            permissionDenied = false
+            if let session = WeatherSession.current() {
+                send(using: session)
+            } else {
+                showsLogin = true
             }
         }
         .font(WeatherhoodTypography.font(.subheadline, weight: .bold, family: .weeklyPixel))
         .disabled(sending)
+        .sheet(isPresented: $showsLogin) {
+            AppleLoginView(api: WeatherAPI()) { session in
+                showsLogin = false
+                send(using: session)
+            }
+        }
         if let status { Text(status).font(WeatherhoodTypography.font(.footnote)) }
+        if permissionDenied, let url = URL(string: UIApplication.openNotificationSettingsURLString) {
+            Button("iPhone 알림 설정 열기") { openURL(url) }
+        }
+    }
+
+    private func send(using session: WeatherSession) {
+        guard !sending else { return }
+        sending = true
+        Task {
+            defer { sending = false }
+            do {
+                try await alerts.sendTest(using: session)
+                status = "Apple이 테스트 알림을 접수했어요. 알림 센터에서 확인해 주세요."
+            } catch let error as WeatherAPIError where error.code == "AUTH001" {
+                WeatherSession.clear()
+                status = "로그인 기간이 끝났어요. 다시 로그인해 주세요."
+                showsLogin = true
+            } catch {
+                permissionDenied = (error as? PushError) == .permission
+                status = error.localizedDescription
+            }
+        }
     }
 }
 #endif

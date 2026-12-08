@@ -1,16 +1,18 @@
 import SwiftUI
 
 struct ContentView: View {
+    @StateObject private var live = LiveWeatherStore()
     @State private var showsProfile = false
     @State private var weather = MainWeatherState()
     @State private var profileWeather: (scene: WeatherScene, temperature: Int?, preview: Bool, asset: String)?
 
     var body: some View {
         NavigationStack {
-            MainWeatherView(state: $weather, onProfile: openProfile)
+            MainWeatherView(state: $weather, onProfile: openProfile, live: live)
             .toolbar(.hidden, for: .navigationBar)
             .navigationDestination(isPresented: $showsProfile) {
                     ProfileView(
+                        live: live,
                         scene: profileWeather?.scene ?? WeatherScene.forecast(weather.selectedForecast.condition, minute: weather.minute),
                         temperature: profileWeather?.temperature,
                         backgroundAsset: profileWeather?.asset ?? "PixelPlanetDayOvercast",
@@ -45,19 +47,27 @@ private enum ProfilePalette {
     static let muted = Color(red: 116 / 255, green: 108 / 255, blue: 139 / 255)
 }
 
-/// Local visual prototype; account and weather services are not connected.
+private enum ProfileAccountAction: String, Identifiable {
+    case savedRegions, defaultRegion, manageAccount
+    var id: Self { self }
+}
+
 private struct ProfileView: View {
+    @ObservedObject var live: LiveWeatherStore
     let scene: WeatherScene
     let temperature: Int?
     let backgroundAsset: String
     let weatherCaption: String
-    @AppStorage("profile.nickname") private var nickname = "원종서"
+    @AppStorage("profile.nickname") private var nickname = ""
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.openURL) private var openURL
     @Environment(\.scenePhase) private var scenePhase
     @State private var session = WeatherSession.current()
     @State private var showsWeatherAlerts = false
-    @State private var showsLogin = false
+    @State private var pendingAction: ProfileAccountAction?
+    @State private var authenticatedAction: ProfileAccountAction?
+    @State private var showsAccount = false
+    @State private var showsRegions = false
     @State private var editingName = false
     @State private var draftName = ""
     @State private var notice = ""
@@ -74,8 +84,8 @@ private struct ProfileView: View {
                     avatarBanner
                     VStack(alignment: .leading, spacing: 32) {
                         section("내 날씨") {
-                            row("관심 지역 관리", icon: "star") { inform("관심 지역 관리는 준비 중이에요.") }
-                            row("기본 지역", icon: "mappin.and.ellipse", value: "미설정") { inform("기본 지역 저장은 아직 연결하지 않았어요. 메인 상단에서 조회할 지역을 선택할 수 있어요.") }
+                            row("관심 지역 관리", icon: "star") { requireLogin(for: .savedRegions) }
+                            row("기본 지역", icon: "mappin.and.ellipse") { requireLogin(for: .defaultRegion) }
                         }
                         section("내 설정") {
                             row("알림 설정", icon: "bell") { showsWeatherAlerts = true }
@@ -100,11 +110,8 @@ private struct ProfileView: View {
                             rowLabel("앱 버전", icon: "info.circle", value: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "—")
                         }
                         VStack(spacing: 0) {
-                            NavigationLink { AccountPrototypeView() } label: { rowLabel("계정 관리", icon: "person.crop.circle", showsChevron: true) }
-                                .buttonStyle(.plain)
-                            if session == nil {
-                                row("Apple로 로그인", icon: "person.crop.circle") { showsLogin = true }
-                            } else {
+                            row("계정 관리", icon: "person.crop.circle") { requireLogin(for: .manageAccount) }
+                            if session != nil {
                                 row("로그아웃", icon: "rectangle.portrait.and.arrow.right", showsChevron: false) {
                                     Task { await logOut() }
                                 }
@@ -149,10 +156,17 @@ private struct ProfileView: View {
             session = WeatherSession.current()
         }
         .sheet(isPresented: $showsWeatherAlerts) { WeatherAlertSettings() }
-        .sheet(isPresented: $showsLogin) {
+        .sheet(isPresented: $showsRegions) {
+            WeatherRegionSearch(api: live.api, region: live.region, recentRegions: live.recentRegions) { region, remember in
+                live.select(region, rememberInHistory: remember)
+            }
+        }
+        .navigationDestination(isPresented: $showsAccount) { AccountPrototypeView() }
+        .sheet(item: $pendingAction, onDismiss: resumeAfterLogin) { action in
             AppleLoginView(api: WeatherAPI()) { saved in
                 session = saved
-                showsLogin = false
+                authenticatedAction = action
+                pendingAction = nil
             }
         }
         .alert("안내", isPresented: $showsNotice) { Button("확인", role: .cancel) {} } message: { Text(notice) }
@@ -189,12 +203,16 @@ private struct ProfileView: View {
                     .offset(y: typeSize.isAccessibilitySize ? 0 : -32)
                     .accessibilityLabel("보라색 오리너구리 프로필")
             VStack(alignment: .leading, spacing: 0) {
-                Text("\(nickname) 님").font(WeatherhoodTypography.font(.title, weight: .bold))
-                    .fixedSize(horizontal: false, vertical: true)
-                Button { draftName = nickname; editingName = true } label: {
-                    Text("프로필 수정").font(WeatherhoodTypography.font(.subheadline))
-                        .foregroundStyle(ProfilePalette.muted).frame(minHeight: 44)
-                }.buttonStyle(.plain)
+                if session == nil {
+                    AppleLoginButton(api: WeatherAPI()) { session = $0 }
+                } else {
+                    Text(nickname.isEmpty ? "내 프로필" : "\(nickname) 님").font(WeatherhoodTypography.font(.title, weight: .bold))
+                        .fixedSize(horizontal: false, vertical: true)
+                    Button { draftName = nickname; editingName = true } label: {
+                        Text("프로필 수정").font(WeatherhoodTypography.font(.subheadline))
+                            .foregroundStyle(ProfilePalette.muted).frame(minHeight: 44)
+                    }.buttonStyle(.plain)
+                }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
@@ -223,6 +241,26 @@ private struct ProfileView: View {
             .pixelPanel(fill: PixelPalette.lavender.opacity(0.5))
         }.buttonStyle(.plain)
     }
+    private func requireLogin(for action: ProfileAccountAction) {
+        session = WeatherSession.current()
+        if session == nil { pendingAction = action }
+        else { open(action) }
+    }
+
+    private func resumeAfterLogin() {
+        guard let action = authenticatedAction else { return }
+        authenticatedAction = nil
+        open(action)
+    }
+
+    private func open(_ action: ProfileAccountAction) {
+        switch action {
+        case .manageAccount: showsAccount = true
+        case .savedRegions: showsRegions = true
+        case .defaultRegion: inform("기본 지역 저장은 준비 중이에요. 메인에서 조회할 지역을 선택할 수 있어요.")
+        }
+    }
+
     @MainActor private func logOut() async {
         guard let session = WeatherSession.current() else {
             self.session = nil
