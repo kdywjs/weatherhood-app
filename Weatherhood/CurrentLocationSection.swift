@@ -56,12 +56,14 @@ final class CurrentLocationLookup: NSObject, ObservableObject, @preconcurrency C
     private var deadline: Task<Void, Never>?
     private var resolve: ((CLLocationCoordinate2D) async throws -> WeatherRegion)?
     private var selected: ((WeatherRegion) -> Void)?
+    private var unavailable: (() -> Void)?
 
-    func start(api: WeatherAPI, selected: @escaping (WeatherRegion) -> Void) {
+    func start(api: WeatherAPI, unavailable: (() -> Void)? = nil, selected: @escaping (WeatherRegion) -> Void) {
         cancel()
         let manager = CLLocationManager()
         self.manager = manager
         self.selected = selected
+        self.unavailable = unavailable
         resolve = { try await api.region(at: $0) }
         manager.desiredAccuracy = kCLLocationAccuracyHundredMeters
         manager.delegate = self
@@ -87,12 +89,15 @@ final class CurrentLocationLookup: NSObject, ObservableObject, @preconcurrency C
         manager = nil
         resolve = nil
         selected = nil
+        unavailable = nil
         state = .idle
     }
 
     private func finish(_ result: State) {
+        let unavailable = self.unavailable
         cancel()
         state = result
+        unavailable?()
     }
 
     func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {

@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct ContentView: View {
+    var launchPermissionsResolved = true
     @StateObject private var live = LiveWeatherStore()
     @State private var showsProfile = false
     @State private var showsRegionManagement = false
@@ -11,7 +12,8 @@ struct ContentView: View {
         NavigationStack {
             MainWeatherView(state: $weather, onProfile: openProfile, live: live,
                             onManageRegions: { showsRegionManagement = true },
-                            regionManagementPresented: showsRegionManagement)
+                            regionManagementPresented: showsRegionManagement,
+                            launchPermissionsResolved: launchPermissionsResolved)
             .toolbar(.hidden, for: .navigationBar)
             .navigationDestination(isPresented: $showsProfile) {
                     ProfileView(
