@@ -212,9 +212,17 @@ private struct ProfileView: View {
     private var weatherCover: some View {
         let asset = homeBackground.artwork(for: weather.lighting, effects: weather.effects, sunnySky: weather.sunnySky)
         let caption = weather.isPreview ? "디자인 미리보기" : "선택한 지역 · 선택 시각의 날씨"
-        return PlanetBackground(asset: asset)
+        return Color.clear
+            .frame(maxWidth: .infinity)
             .frame(height: 210)
-            .accessibilityHidden(false)
+            .overlay {
+                Image(decorative: asset)
+                    .resizable()
+                    .interpolation(.none)
+                    .scaledToFill()
+            }
+            .clipped()
+            .contentShape(Rectangle())
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("\(homeBackground.title), \(weather.scene.title), \(WeatherClock.temperature(weather.temperature.map(Double.init))). \(caption)")
     }
