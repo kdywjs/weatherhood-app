@@ -18,13 +18,13 @@ struct ForecastPlaybackEvent: Identifiable, Hashable {
     }
 
     enum Kind: Hashable {
-        case begins(Precipitation), ends(Precipitation), changesTo(Precipitation)
+        case begins(Precipitation), ends(Precipitation, sky: Sky?), changesTo(Precipitation)
         case sky(Sky)
 
         var label: String {
             switch self {
             case .begins(let type): "\(type.label) 시작"
-            case .ends(let type): "\(type.label) 그침"
+            case .ends(let type, _): "\(type.label) 그침"
             case .changesTo(.snow): "눈으로 바뀜"
             case .changesTo(let type): "\(type.label)로 바뀜"
             case .sky(.clear): "맑아짐"
@@ -123,7 +123,9 @@ struct ForecastPlaybackWindow {
             if let next = ForecastPlaybackEvent.Precipitation(rawValue: new) {
                 return old == "none" ? .begins(next) : .changesTo(next)
             }
-            if let previous = ForecastPlaybackEvent.Precipitation(rawValue: old) { return .ends(previous) }
+            if let previous = ForecastPlaybackEvent.Precipitation(rawValue: old) {
+                return .ends(previous, sky: after.sky.flatMap(ForecastPlaybackEvent.Sky.init(rawValue:)))
+            }
         }
         guard new == "none", let oldSky = before.sky.flatMap(ForecastPlaybackEvent.Sky.init(rawValue:)),
               let newSky = after.sky.flatMap(ForecastPlaybackEvent.Sky.init(rawValue:)), oldSky != newSky else { return nil }

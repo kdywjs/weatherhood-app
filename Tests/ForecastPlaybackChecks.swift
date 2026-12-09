@@ -24,13 +24,13 @@ enum ForecastPlaybackChecks {
         let anchor = instant("09T15:37")
         let today = try day(TodayWeather.self, "09", [
             "14:00": slot("snow"), "15:00": slot(), "16:00": slot("shower"), "17:00": slot("drizzle"),
-            "18:00": slot("snow_flurries"), "19:00": slot("drizzle_snow_flurries"), "20:00": slot(),
+            "18:00": slot("snow_flurries"), "19:00": slot("drizzle_snow_flurries"), "20:00": slot(sky: "cloudy"),
             "21:00": NSNull(), "22:00": slot("rain"), "23:00": slot("rain")
         ], sunrise: "2026-12-09T07:22:00+09:00", sunset: "2026-12-09T17:12:00+09:00")
         let tomorrow = try day(WeatherTimeline.self, "10", [
             "00:00": slot(), "01:00": slot(sky: "cloudy"), "02:00": slot(sky: "partly_cloudy"), "03:00": slot(),
             "04:00": slot(nil), "05:00": slot("rain"), "06:00": slot("unknown"), "07:00": slot(),
-            "13:00": slot("rain"), "14:00": slot("none"), "15:00": slot("rain"), "16:00": slot()
+            "13:00": slot("rain"), "14:00": slot("none", sky: "partly_cloudy"), "15:00": slot("rain"), "16:00": slot()
         ], sunrise: "2026-12-10T07:00:00+09:00", sunset: "2026-12-10T17:13:00+09:00")
         let window = ForecastPlaybackWindow(start: anchor.addingTimeInterval(54), regionID: "A", today: today,
                                             tomorrow: tomorrow)
@@ -45,15 +45,21 @@ enum ForecastPlaybackChecks {
         precondition(window.label(window.midnight) == "내일 00:00" && window.label(anchor) == "오늘 15:37")
         let expected: [(String, ForecastPlaybackEvent.Kind)] = [
             ("09T16:00", .begins(.rain)), ("09T18:00", .changesTo(.snow)),
-            ("09T19:00", .changesTo(.mixed)), ("09T20:00", .ends(.mixed)),
-            ("10T00:00", .ends(.rain)), ("10T01:00", .sky(.overcast)), ("10T02:00", .sky(.partlyCloudy)),
-            ("10T03:00", .sky(.clear)), ("10T14:00", .ends(.rain)), ("10T15:00", .begins(.rain))
+            ("09T19:00", .changesTo(.mixed)), ("09T20:00", .ends(.mixed, sky: .overcast)),
+            ("10T00:00", .ends(.rain, sky: .clear)), ("10T01:00", .sky(.overcast)), ("10T02:00", .sky(.partlyCloudy)),
+            ("10T03:00", .sky(.clear)), ("10T14:00", .ends(.rain, sky: .partlyCloudy)), ("10T15:00", .begins(.rain))
         ]
         precondition(window.events.count == expected.count)
         for (event, item) in zip(window.events, expected) {
             precondition(event.instant == instant(item.0) && event.kind == item.1, "\(event) vs \(item)")
         }
         precondition(window.events.first { $0.kind == .sky(.clear) }?.solarPhase == .night)
+        let noSky = try day(WeatherTimeline.self, "10", ["00:00": ["precipitationType": "none"]])
+        let endEvent = ForecastPlaybackWindow(start: anchor, regionID: "A", today: today, tomorrow: noSky)
+            .events.first { $0.instant == window.midnight }
+        precondition(endEvent?.kind == .ends(.rain, sky: nil))
+        precondition(endEvent?.kind.label == "비 그침")
+        precondition(window.events.first { $0.instant == window.midnight }?.solarPhase == .night)
         let wrong = try day(WeatherTimeline.self, "10", ["00:00": slot()], region: "B")
         let foreign = ForecastPlaybackWindow(start: anchor, regionID: "A", today: today, tomorrow: wrong)
         precondition(foreign.events.allSatisfy { $0.instant < window.midnight })

@@ -232,37 +232,46 @@ private struct PlaybackMarkerIcon: View {
     let event: ForecastPlaybackEvent
     let size: CGFloat
 
-    private var sprite: WeeklyForecastSprite {
+    private var sprite: WeeklyForecastSprite? {
         switch event.kind {
-        case .begins(let type), .changesTo(let type), .ends(let type):
-            WeeklyForecastSprite(WeatherEffectConfiguration(skyCode: nil, precipitationType: type.rawValue))
-        case .sky(let sky):
-            WeeklyForecastSprite(WeatherEffectConfiguration(skyCode: sky.rawValue, precipitationType: "none",
-                                                           solarPhase: event.solarPhase))
+        case .begins(let type), .changesTo(let type):
+            return WeeklyForecastSprite(WeatherEffectConfiguration(skyCode: nil, precipitationType: type.rawValue))
+        case .ends(_, nil):
+            return nil
+        case .ends(_, let sky?), .sky(let sky):
+            return WeeklyForecastSprite(WeatherEffectConfiguration(skyCode: sky.rawValue, precipitationType: "none",
+                                                               solarPhase: event.solarPhase))
         }
     }
 
     var body: some View {
-        Image("PlaybackWeatherGlyphs")
-            .resizable()
-            .interpolation(.none)
-            .frame(width: size, height: size * 8)
-            .offset(y: -size * CGFloat(sprite.rawValue))
-            .frame(width: size, height: size, alignment: .topLeading)
-            .clipped()
-            .overlay(alignment: .bottomTrailing) {
-                if case .ends = event.kind {
-                    Canvas { context, bounds in
-                        let step = bounds.width / 6
-                        for i in 0..<5 {
-                            let rect = CGRect(x: CGFloat(i) * step, y: CGFloat(4 - i) * step,
-                                              width: step * 2, height: step * 2)
-                            context.fill(Path(rect), with: .color(WeeklyPixel.ink), style: FillStyle(antialiased: false))
-                        }
+        Group {
+            if let sprite {
+                Image("PlaybackWeatherGlyphs")
+                    .resizable()
+                    .interpolation(.none)
+                    .frame(width: size, height: size * 8)
+                    .offset(y: -size * CGFloat(sprite.rawValue))
+                    .frame(width: size, height: size, alignment: .topLeading)
+                    .clipped()
+            } else {
+                // A folded umbrella indicates the end of precipitation when the sky forecast is missing.
+                Canvas { context, bounds in
+                    let unit = bounds.width / 16
+                    func fill(_ x: CGFloat, _ y: CGFloat, _ width: CGFloat, _ height: CGFloat, _ color: Color) {
+                        context.fill(Path(CGRect(x: x * unit, y: y * unit, width: width * unit, height: height * unit)),
+                                     with: .color(color), style: FillStyle(antialiased: false))
                     }
-                    .frame(width: size * 0.33, height: size * 0.33)
+                    fill(7, 1, 2, 13, WeeklyPixel.ink)
+                    fill(6, 4, 4, 5, WeeklyPixel.ink)
+                    fill(5, 8, 6, 3, WeeklyPixel.ink)
+                    fill(7, 5, 1, 5, WeeklyPixel.highlight)
+                    fill(4, 12, 2, 2, WeeklyPixel.ink)
+                    fill(5, 14, 3, 1, WeeklyPixel.ink)
                 }
+                .frame(width: size, height: size)
             }
-            .accessibilityHidden(true)
+        }
+        .accessibilityHidden(true)
     }
 }
