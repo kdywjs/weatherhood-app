@@ -1,0 +1,333 @@
+import Foundation
+#if canImport(UIKit)
+import UIKit
+#endif
+#if canImport(SwiftUI)
+import SwiftUI
+#endif
+
+/// An index identifies the same individual garment for every pose and facing direction.
+enum WardrobeSlot: String, CaseIterable, Hashable {
+    case tee, longSleeve, jacket, puffer, raincoat
+    case eyes, lowerFace, neck, hands, back, held
+
+    var count: Int {
+        switch self {
+        case .tee, .longSleeve, .jacket, .puffer, .raincoat: 100
+        default: 50
+        }
+    }
+
+    var asset: String { "Wardrobe" + rawValue.prefix(1).uppercased() + rawValue.dropFirst() }
+}
+
+/// The first five atlas rows retain the original hand and umbrella registration. Row 5 turns toward the viewer.
+enum WardrobePose: Int, CaseIterable {
+    case front, walk0, walk1, walk2, walk3, turn
+
+    init(front: Bool, turning: Bool, walkFrame: Int?) {
+        if turning { self = .turn }
+        else if front { self = .front }
+        else { self = Self(rawValue: 1 + (walkFrame ?? 0) % 4) ?? .walk0 }
+    }
+
+    var bob: Int { self == .walk1 || self == .walk3 ? 1 : 0 }
+    var gripX: Int { self == .turn ? 23 : (self == .front ? 19 : 26) }
+    var nearShoulderX: Int { self == .turn ? 15 : (self == .front ? 14 : 16) }
+    var farShoulderX: Int { self == .turn ? 23 : (self == .front ? 24 : 22) }
+}
+
+enum StreetUmbrella {
+    // Only the umbrella cells use a raised registration point; all other atlas cells match the body.
+    static let lift = 8
+    static let headroom = 10
+    static let canopyRows = 7
+    static let headRows = 20
+
+    static func matches(_ family: Int?) -> Bool { family == 6 || family == 8 }
+
+    struct Fold {
+        let width: Double
+        let length: Double
+        let tilt: Double
+
+        init(open: Double) {
+            // Raise the folded bundle outside the face before opening its ribs.
+            let lifting = min(1, open / 0.35)
+            let spreading = max(0, (open - 0.35) / 0.65)
+            width = 0.20 + spreading * 0.80
+            length = 2.6 - lifting * 1.6
+            tilt = 65 * (1 - spreading)
+        }
+    }
+}
+
+struct WardrobeItem: Identifiable, Hashable {
+    let slot: WardrobeSlot
+    let index: Int
+    var id: String { "\(slot.rawValue)-\(index)" }
+}
+
+/// Screen-space source pixels, before the whole rig is mirrored. The two grips separate
+/// for a worn-item interaction, e.g. a cup stays at waist level while glasses are straightened.
+struct StreetWristPose: Equatable {
+    let dx: Int
+    let dy: Int
+    let propDX: Int
+    let propDY: Int
+    let propAngle: Double
+
+    init(gesture: String, handLift: Int, front: Bool, subject: String, heldFamily: Int?) {
+        let lift = min(5, max(0, handLift))
+        var x = 0
+        var y = -lift * 2
+        var angle = 0.0
+        switch gesture {
+        case "sip":
+            x = front ? 0 : 1
+            y = -(heldFamily == 2 ? lift / 2 : lift)
+            angle = Double(-lift * 2)
+        case "warm": x = front ? -1 : -2; y = -lift
+        case "fan": x = lift % 3 - 1; y = -lift; angle = Double(-22 + lift * 9)
+        case "fanSwitch": x = 1; y = -lift; angle = Double(-10 + lift * 4)
+        case "shade": x = 2; y -= 3
+        case "brace": x = -2; y = -lift
+        case "shake": x = lift.isMultiple(of: 2) ? -2 : 2; y = -lift; angle = Double(x * 5)
+        case "adjust":
+            x = front ? 1 : -2
+            if subject == "eyes" { y = -13 }
+            else if subject == "lowerFace" { y = -10 }
+            else { y -= 1 }
+        case "collar": x = front ? 1 : -4; y = -min(7,lift+2)
+        case "pocket": x = -4; y = 2-lift/2
+        case "wipe": x = lift-3; y -= 2
+        case "look": x = 2; y = -lift
+        case "checkBag": x = front ? -6 : -12; y = -lift/2
+        case "zip": x = -3; y = 1-lift
+        case "stretch": x = 2; y -= 2
+        case "breathe": x = -1; y = -lift/2
+        case "lower": x = 1
+        default: break
+        }
+        if heldFamily == 6 || heldFamily == 8 {
+            // The prop pivots around its grip; the second hand may reach up the shaft.
+            propDX = 0
+            propDY = 0
+            propAngle = subject == "held" ? max(-2, min(2, Double(x))) : 0
+        } else if subject == "held" {
+            propDX = x; propDY = y; propAngle = angle
+        } else {
+            propDX = front ? 3 : 0; propDY = 0; propAngle = 0
+        }
+        dx = x
+        dy = y
+    }
+}
+
+#if canImport(SwiftUI)
+extension StreetUmbrella {
+    /// Erase only the umbrella layer where opaque face, bill or hood pixels cover its shaft.
+    /// The palm and grip are below the neckline and are painted in the foreground.
+    static func hideBehindHead(in bodyCoordinates: GraphicsContext, bodyImage: Image, hood: Image?, bob: Int) {
+        var eraser = bodyCoordinates
+        let tile = CGRect(x: 0, y: 0, width: 36, height: 36)
+        eraser.clip(to: Path(CGRect(x: 0, y: 0, width: 36, height: headRows + bob)),
+                    style: FillStyle(antialiased: false))
+        eraser.blendMode = .destinationOut
+        eraser.draw(eraser.resolve(bodyImage), in: tile)
+        if let hood { eraser.draw(eraser.resolve(hood), in: tile) }
+    }
+}
+
+#endif
+
+#if canImport(UIKit)
+@MainActor
+enum WardrobeCells {
+    private static let cache: NSCache<NSString, UIImage> = {
+        let cache = NSCache<NSString, UIImage>()
+        cache.totalCostLimit = 6 * 1024 * 1024
+        cache.countLimit = 128
+        return cache
+    }()
+
+    static func frame(_ item: WardrobeItem, pose: Int) -> Image? {
+        guard (0..<item.slot.count).contains(item.index), WardrobePose(rawValue: pose) != nil else { return nil }
+        let key = "\(item.id)-\(pose)" as NSString
+        if let hit = cache.object(forKey: key) { return Image(uiImage: hit).interpolation(.none) }
+        guard let atlas = UIImage(named: item.slot.asset)?.cgImage else { return nil }
+        let cell = CGRect(x: (item.index % 10) * 36, y: ((item.index / 10) * WardrobePose.allCases.count + pose) * 36,
+                          width: 36, height: 36)
+        guard let pixels = atlas.cropping(to: cell) else { return nil }
+        let image = UIImage(cgImage: pixels, scale: 1, orientation: .up)
+        cache.setObject(image, forKey: key, cost: 36 * 36 * 4)
+        return Image(uiImage: image).interpolation(.none)
+    }
+}
+
+/// Clothes and both hands use the same 36×36 coordinate system as the underlying platypus.
+/// The outer character view mirrors the complete rig when it walks to the left.
+struct StreetWardrobeOverlay: View {
+    let bodyAsset: String
+    let items: [WardrobeItem]
+    let front: Bool
+    let walkFrame: Int?
+    let handLift: Int
+    let gesture: String
+
+    private struct Cell {
+        let item: WardrobeItem
+        let image: Image
+    }
+
+    var subject: String = "held"
+    var turning = false
+    var reachTarget: CGPoint?
+
+    var body: some View {
+        let pose = WardrobePose(front: front, turning: turning, walkFrame: walkFrame)
+        let bob = pose.bob
+        let cells = items.compactMap { item in
+            WardrobeCells.frame(item, pose: pose.rawValue).map { Cell(item: item, image: $0) }
+        }
+        let held = cells.first { $0.item.slot == .held }
+        let gloves = cells.first { $0.item.slot == .hands }
+        // A missing reading can merge old and new pieces in either order. The rain shell is always outermost.
+        let outer = cells.first { $0.item.slot == .raincoat } ?? cells.first { $0.item.slot.count == 100 }
+        let sleeve = outer?.item
+        let family = held.map { $0.item.index / 5 }
+        let wrist = StreetWristPose(gesture: gesture, handLift: handLift,
+                                    front: front, subject: subject, heldFamily: family)
+        let baseX = pose.gripX
+        let palmX = reachTarget.map { Int($0.x.rounded()) } ?? (baseX + wrist.dx)
+        let palmY = reachTarget.map { Int($0.y.rounded()) } ?? (25 + bob + wrist.dy)
+
+        let carriesUmbrella = StreetUmbrella.matches(family)
+        return GeometryReader { geometry in
+            let extra = carriesUmbrella ? geometry.size.height * CGFloat(StreetUmbrella.headroom) / 36 : 0
+            Canvas { context, size in
+                context.translateBy(x: 0, y: extra)
+                context.scaleBy(x: size.width / 36, y: geometry.size.height / 36)
+                let frame = CGRect(x: 0, y: 0, width: 36, height: 36)
+                func draw(_ cell: Cell) {
+                    context.draw(context.resolve(cell.image), in: frame)
+                }
+                // Outerwear covers the shirt; the bag straps and scarf cross the shoulders.
+                if let outer { draw(outer) }
+                else if held != nil || gloves != nil {
+                    // An unknown temperature can leave only an umbrella. Cover the stock shirt's baked-in
+                    // palm before painting its single moving replacement. Keep the tail and shoulder edge.
+                    let shirt = Color(red: 1, green: 229.0/255, blue: 195.0/255)
+                    let hem = Color(red: 212.0/255, green: 168.0/255, blue: 151.0/255)
+                    context.fill(Path(CGRect(x: 14, y: 20 + bob, width: 10, height: 7)), with: .color(shirt))
+                    context.fill(Path(CGRect(x: 14, y: 25 + bob, width: 10, height: 1)), with: .color(hem))
+                }
+                for slot in [WardrobeSlot.back, .neck, .lowerFace, .eyes] {
+                    if let cell = cells.first(where: { $0.item.slot == slot }) { draw(cell) }
+                }
+                guard outer != nil || held != nil || gloves != nil else { return }
+                let occupied = held != nil || gloves != nil
+                let restingArm = !occupied && (gesture == "stroll" || gesture == "rest")
+                let restX = pose == .turn ? 19 : (front ? 17 : 18 + [0,1,3,1][walkFrame ?? 0])
+                let wristX = restingArm ? restX : palmX
+                let wristY = restingArm ? 25 + bob : palmY
+                let shoulder = (pose.nearShoulderX, 21 + bob)
+                let elbow = (max(shoulder.0 + 1, wristX - 5), max(20+bob, min(26+bob,wristY+1)))
+                let fabric = sleeve.map(Self.sleeveColor) ?? Color(red: 1, green: 0.87, blue: 0.74)
+                let ink = Color(red: 0.22, green: 0.09, blue: 0.22)
+                let skin = Color(red: 0.72, green: 0.51, blue: 0.75)
+                let palm = (wristX, wristY)
+
+                func stroke(_ p: (Int,Int), _ q: (Int,Int), width: Int, color: Color) {
+                    let length = max(abs(q.0-p.0), abs(q.1-p.1), 1)
+                    var path = Path()
+                    for i in 0...length {
+                        let x = p.0 + Int((Double(q.0-p.0)*Double(i)/Double(length)).rounded())
+                        let y = p.1 + Int((Double(q.1-p.1)*Double(i)/Double(length)).rounded())
+                        path.addRect(CGRect(x:x-width/2, y:y-width/2, width:width, height:width))
+                    }
+                    context.fill(path, with:.color(color), style:FillStyle(antialiased:false))
+                }
+                // When adjusting a scarf or spectacles the far hand continues carrying the prop.
+                let propGrip = (baseX + wrist.propDX, 25 + bob + wrist.propDY)
+                let freeingHand = held != nil && (subject != "held" || gesture == "warm" || gesture == "brace")
+                let secondPalm = freeingHand ? (propGrip.0 + (front ? 3 : 2), propGrip.1 - 1) : (24, 25+bob)
+                // A far glove behind the near grip is occluded. Painting both there creates a second cuff
+                // poking out of the hand when the view changes from profile to three-quarter.
+                let handsApart = max(abs(secondPalm.0 - palm.0), abs(secondPalm.1 - palm.1)) > 3
+                let secondHand = (freeingHand || (front && gloves != nil)) && handsApart
+                if secondHand {
+                    let farShoulder = (pose.farShoulderX, 21 + bob)
+                    stroke(farShoulder, secondPalm, width: 4, color: ink)
+                    stroke(farShoulder, secondPalm, width: 2, color: fabric)
+                }
+                stroke(shoulder, elbow, width: 5, color: ink)
+                stroke(elbow, palm, width: 4, color: ink)
+                stroke(shoulder, elbow, width: 3, color: fabric)
+                stroke(elbow, palm, width: 2, color: sleeve?.slot == .tee ? skin : fabric)
+                if let held {
+                    func atGrip(_ source: GraphicsContext) -> GraphicsContext {
+                        var prop = source
+                        prop.translateBy(x: CGFloat(propGrip.0), y: CGFloat(propGrip.1))
+                        prop.rotate(by: .degrees(wrist.propAngle))
+                        prop.translateBy(x: CGFloat(-baseX), y: CGFloat(-25-bob))
+                        return prop
+                    }
+                    if carriesUmbrella {
+                        context.drawLayer { layer in
+                            let prop = atGrip(layer)
+                            prop.draw(prop.resolve(held.image), in: frame.offsetBy(dx: 0, dy: -CGFloat(StreetUmbrella.lift)))
+                            StreetUmbrella.hideBehindHead(in: layer, bodyImage: Image(bodyAsset).interpolation(.none),
+                                                        hood: cells.first { $0.item.slot == .raincoat }?.image, bob: bob)
+                        }
+                    } else {
+                        let prop = atGrip(context)
+                        prop.draw(prop.resolve(held.image), in: frame)
+                    }
+                    if family == 5 && subject == "held" && (gesture == "fan" || gesture == "fanSwitch") {
+                        // The hub and alternating blades stay attached to the elevated fan.
+                        let hub = (baseX + 2, 18 + bob)
+                        let horizontal = handLift < 3
+                        let blade = CGRect(x: hub.0 - (horizontal ? 2 : 0), y: hub.1 - (horizontal ? 0 : 2),
+                                           width: horizontal ? 5 : 1, height: horizontal ? 1 : 5)
+                        atGrip(context).fill(Path(blade), with: .color(Color(white: 0.91)), style: FillStyle(antialiased: false))
+                    }
+                }
+                if secondHand {
+                    if let gloves {
+                        var farHand = context
+                        farHand.translateBy(x: CGFloat(secondPalm.0-baseX), y: CGFloat(secondPalm.1-25-bob))
+                        farHand.draw(farHand.resolve(gloves.image), in: frame)
+                    } else {
+                        stroke(secondPalm, (secondPalm.0,secondPalm.1+1), width: 3, color: ink)
+                        stroke(secondPalm, (secondPalm.0,secondPalm.1+1), width: 1, color: skin)
+                    }
+                }
+                if let gloves {
+                    var hand = context
+                    hand.translateBy(x: CGFloat(wristX-baseX), y: CGFloat(wristY-25-bob))
+                    hand.draw(hand.resolve(gloves.image), in: frame)
+                } else {
+                    stroke(palm, (palm.0,palm.1+1), width:4, color:ink)
+                    stroke(palm, (palm.0,palm.1+1), width:2, color:skin)
+                }
+            }
+            .frame(width: geometry.size.width, height: geometry.size.height + extra)
+            .offset(y: -extra)
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+
+    private static func sleeveColor(_ garment: WardrobeItem) -> Color {
+        // These are the fabric entries in build_wardrobe.py's ten curated swatches.
+        let palette = [0x86ad9c,0xce806d,0x8096bf,0xccaa69,0xae89ad,
+                       0x7295a0,0xa3a270,0xc98495,0x8988af,0xab937e]
+        let family = WardrobeSlot.allCases.firstIndex(of: garment.slot) ?? 0
+        let rgb = palette[(garment.index % 10 + garment.index / 10 * 3 + family) % palette.count]
+        return Color(red: Double((rgb >> 16) & 255)/255,
+                     green: Double((rgb >> 8) & 255)/255,
+                     blue: Double(rgb & 255)/255)
+    }
+}
+#endif

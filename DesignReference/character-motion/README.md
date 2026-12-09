@@ -1,4 +1,10 @@
-# 캐릭터 인사 모션 시안
+# 캐릭터 원화와 모션
+
+## DY 홈 오리너구리
+
+DY 홈은 36×36 픽셀 오리너구리를 사용한다. 정면·옆걸음 기본 프레임은 [StreetPlatypus.pxo](StreetPlatypus.pxo)에서 편집할 수 있다. 앱에서 쓰는 일곱 자세는 `PlatypusIdle`, `PlatypusBlink`, `PlatypusTurning`, `PlatypusWalk0`~`3` 이미지 세트에 있다. 의상과 소품 도안은 `build_wardrobe.py`에서 관리한다.
+
+## Blender 인사 시안
 
 점프 없이 발을 고정하고 팔·손목으로 인사하는 Blender 시안이다. 30fps, 90프레임이며 `Tap_GentleWave_Grounded` 액션을 사용한다. 기존 리그의 미세한 호흡은 유지한다.
 

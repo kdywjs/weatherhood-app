@@ -73,6 +73,7 @@ struct WeatherAmount: Decodable, Sendable {
 }
 struct WeatherHour: Decodable, Sendable {
     let temperatureC: Double?
+    let feelsLikeC: Double?
     let sky: String?
     let precipitationType: String?
     let precipitationAmount: WeatherAmount?
@@ -93,6 +94,7 @@ struct SolarConditions {
 struct TodayWeather: HourlyWeatherDay {
     struct Current: Decodable, Sendable {
         let temperatureC: Double?
+        let feelsLikeC: Double?
         let airQuality: WeatherAirQuality?
     }
     struct Daily: Decodable, Sendable {

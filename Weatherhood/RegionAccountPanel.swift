@@ -48,26 +48,47 @@ extension Notification.Name {
 private struct LoginChallenge: Decodable { let challengeId: String; let nonce: String; let expiresAt: String }
 
 struct SavedRegionManagementView: View {
-    let api: WeatherAPI
+    @ObservedObject var live: LiveWeatherStore
+    private var api: WeatherAPI { live.api }
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var phase
     @State private var session = WeatherSession.current()
     @State private var regions: SavedRegions?
     @State private var message: String?
     @State private var busy = false
-    @State private var searching = false
+    @State private var query = ""
+    @FocusState private var focused: Bool
 
     var body: some View {
         NavigationStack {
-            Group {
-                if session == nil {
-                    VStack(alignment: .leading, spacing: 16) {
-                        Text("저장한 동네를 관리하려면 로그인해 주세요.")
-                        AppleLoginButton(api: api) { session = $0 }
+            List {
+                Section {
+                    InlineRegionSearch(api: api, query: $query, focused: $focused,
+                                       savedIDs: Set((session == nil ? live.guestSavedRegions : regions?.items ?? []).map(\.id))) { item in
+                        addAndSelect(item)
                     }
-                    .padding()
-                } else {
-                    List {
+                    .buttonStyle(.plain)
+                }
+                if query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    if session == nil {
+                        Section("이 기기에 저장한 지역") {
+                            if live.guestSavedRegions.isEmpty { Text("저장한 지역이 없어요.") }
+                            ForEach(live.guestSavedRegions) { item in
+                                HStack {
+                                    Text(item.headerName)
+                                    Spacer()
+                                    Button(role: .destructive) { removeGuest(item) } label: {
+                                        PixelIcon(name: "xmark", size: 14).frame(width: 44, height: 44)
+                                    }
+                                    .buttonStyle(.plain)
+                                    .accessibilityLabel("\(item.headerName) 삭제")
+                                }
+                            }
+                        }
+                        Section("계정 지역 관리") {
+                            AppleLoginButton(api: api) { session = $0 }
+                        }
+                    } else {
                         if let regions {
                             Section("저장 지역") {
                                 if regions.items.isEmpty { Text("저장한 지역이 없어요.") }
@@ -95,7 +116,6 @@ struct SavedRegionManagementView: View {
                                     ids.move(fromOffsets: source, toOffset: destination)
                                     change(.reorder(ids))
                                 }
-                                Button("지역 검색·추가") { searching = true }.disabled(regions.items.count >= 10)
                             }
                             Section("앱을 열 때 볼 기본 지역") {
                                 Picker("기본 지역", selection: Binding(
@@ -108,27 +128,25 @@ struct SavedRegionManagementView: View {
                                 .pickerStyle(.menu)
                             }
                         }
-                        if let message { Text(message).accessibilityLabel("지역 관리 안내, " + message) }
-                        if busy { ProgressView() }
                         if regions == nil, !busy {
                             Button("다시 불러오기") { change(nil) }
                         }
                     }
-                    .disabled(busy)
                 }
+                if let message { Text(message).accessibilityLabel("지역 관리 안내, " + message) }
+                if busy { ProgressView() }
             }
+            .disabled(busy)
+            .interactiveDismissDisabled(busy)
+            .scrollDismissesKeyboard(.interactively)
             .font(WeatherhoodTypography.font(.body, family: .weeklyPixel))
+            .preferredColorScheme(.light)
             .navigationTitle("저장 지역 관리")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("닫기") { dismiss() } }
+                ToolbarItem(placement: .cancellationAction) { Button("닫기") { dismiss() }.disabled(busy) }
                 if (regions?.items.count ?? 0) > 1 {
                     ToolbarItem(placement: .primaryAction) { EditButton().disabled(busy) }
-                }
-            }
-            .sheet(isPresented: $searching) {
-                WeatherRegionSearch(api: api, region: nil, recentRegions: []) { region, _ in
-                    change(.add(region.id))
                 }
             }
         }
@@ -150,6 +168,28 @@ struct SavedRegionManagementView: View {
         }
     }
 
+    private func addAndSelect(_ item: WeatherRegion) {
+        guard WeatherSession.current()?.accessToken == session?.accessToken else {
+            session = WeatherSession.current()
+            return
+        }
+        if let session {
+            Task { await perform(.add(item.id), session: session, selected: item) }
+        } else {
+            do {
+                try live.saveGuestRegion(item)
+                live.select(item)
+                query = ""
+                message = nil
+            } catch { message = LiveWeatherStore.message(error) }
+        }
+    }
+
+    private func removeGuest(_ item: WeatherRegion) {
+        do { try live.removeGuestRegion(item.id); message = nil }
+        catch { message = LiveWeatherStore.message(error) }
+    }
+
     private func move(_ index: Int, by offset: Int) {
         guard var ids = regions?.items.map(\.id), ids.indices.contains(index + offset) else { return }
         ids.swapAt(index, index + offset)
@@ -165,7 +205,7 @@ struct SavedRegionManagementView: View {
         Task { await perform(operation, session: session) }
     }
 
-    @MainActor private func perform(_ operation: SavedRegionChange?, session: WeatherSession) async {
+    @MainActor private func perform(_ operation: SavedRegionChange?, session: WeatherSession, selected: WeatherRegion? = nil) async {
         guard !busy else { return }
         busy = true
         defer { busy = false }
@@ -184,6 +224,10 @@ struct SavedRegionManagementView: View {
                 return
             }
             regions = result
+            if message == nil, let selected, result.items.contains(where: { $0.id == selected.id }) {
+                live.select(selected)
+                query = ""
+            }
         } catch {
             guard !Task.isCancelled, self.session?.accessToken == session.accessToken else { return }
             if (error as? WeatherAPIError)?.code == "AUTH001" {

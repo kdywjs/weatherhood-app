@@ -12,29 +12,6 @@ enum CharacterDialogue {
         "천천히 눌러도 돼.", "간지러워.", "이번엔 무슨 얘기 할까?"
     ]
 
-    /// Three weather turns followed by one casual turn, repeated for the whole session.
-    static func next(weather: [String], tapIndex: Int, previous: String?) -> String {
-        guard !weather.isEmpty else {
-            return everyday.filter { $0 != previous }.randomElement() ?? "불렀어?"
-        }
-        if tapIndex == 0 { return weather[0] }
-        let pool = tapIndex % 4 == 3 ? everyday : weather.flatMap(variants)
-        let alternatives = pool.filter { $0 != previous }
-        return (alternatives.isEmpty ? pool : alternatives).randomElement() ?? "불렀어?"
-    }
-
-    private static func variants(_ message: String) -> [String] {
-        switch message {
-        case "비 와. 우산 챙겨.": return [message, "지금 비가 내리고 있어.", "밖에 비 와. 나갈 때 우산 챙겨."]
-        case "눈 와. 걸을 때 조심해.": return [message, "지금 눈이 내리고 있어.", "밖에 눈 와. 이동할 때 조심해."]
-        case "눈이랑 비가 같이 내려.": return [message, "지금은 눈비가 같이 내리고 있어.", "밖에 눈이랑 비가 섞여 내려."]
-        case "지금은 맑아.": return [message, "날씨 맑아. 잠깐 걸을래?", "밖은 지금 맑아."]
-        case "지금은 구름이 많아.": return [message, "지금 하늘에 구름이 많아.", "밖은 구름이 많은 날씨야."]
-        case "지금은 하늘이 흐려.": return [message, "밖은 지금 흐려.", "지금은 흐린 날씨야."]
-        default: return [message]
-        }
-    }
-
     static func precipitation(_ raw: String?) -> String? {
         switch raw {
         case "rain", "shower", "drizzle": return "rain"
@@ -45,28 +22,48 @@ enum CharacterDialogue {
         }
     }
 
-    static func current(_ hour: WeatherHour?) -> String? {
-        guard let hour else { return nil }
-        switch precipitation(hour.precipitationType) {
-        case "rain": return "비 와. 우산 챙겨."
-        case "snow": return "눈 와. 걸을 때 조심해."
-        case "rain_snow": return "눈이랑 비가 같이 내려."
-        case "none":
-            switch hour.sky {
-            case "clear": return "지금은 맑아."
-            case "partly_cloudy": return "지금은 구름이 많아."
-            case "cloudy": return "지금은 하늘이 흐려."
-            default: return nil
-            }
-        default: return nil
-        }
+    struct Conditions {
+        var topics: [DialogueTopic] = []
+        var forecast: String?
     }
 
-    static func messages(today: TodayWeather?, regionID: String?, now: Date = Date()) -> [String] {
+    static func topics(precipitation raw: String?, sky: String?, temperature: Double?,
+                       strongWind: Bool, poorAir: Bool) -> [DialogueTopic] {
+        var result: [DialogueTopic] = []
+        switch precipitation(raw) {
+        case "rain": result.append(.rain)
+        case "snow": result.append(.snow)
+        case "rain_snow": result.append(.mixed)
+        case "none":
+            switch sky {
+            case "clear": result.append(.clear)
+            case "partly_cloudy": result.append(.partlyCloudy)
+            case "cloudy": result.append(.overcast)
+            default: break
+            }
+        default: break
+        }
+        if let temperature {
+            if temperature >= 24 { result.append(.hot) }
+            if temperature < 5 { result.append(.cold) }
+        }
+        if strongWind { result.append(.wind) }
+        if poorAir { result.append(.dust) }
+        return result
+    }
+
+    static func conditions(today: TodayWeather?, regionID: String?, now: Date = Date()) -> Conditions {
         guard let today, today.region.id == regionID,
-              today.date == WeatherClock.dateKey(now), today.timezone == "Asia/Seoul" else { return [] }
+              today.date == WeatherClock.dateKey(now), today.timezone == "Asia/Seoul" else { return Conditions() }
         let hour = WeatherClock.minute(now) / 60
         let currentSlot = today.hour(at: hour * 60)
+        let grades = [today.current.airQuality?.pm10?.grade ?? currentSlot?.airQuality?.pm10?.grade,
+                      today.current.airQuality?.pm25?.grade ?? currentSlot?.airQuality?.pm25?.grade]
+        let currentTopics = topics(
+            precipitation: currentSlot?.precipitationType, sky: currentSlot?.sky,
+            temperature: today.current.temperatureC ?? currentSlot?.temperatureC,
+            strongWind: currentSlot?.windSpeedMps.map { $0 >= 9 } ?? false,
+            poorAir: grades.contains("bad") || grades.contains("very_bad"))
         var previous = currentSlot
         var nextChange: String?
         // Stop at gaps rather than inventing a transition across unknown weather.
@@ -94,6 +91,68 @@ enum CharacterDialogue {
                 previous = next
             }
         }
-        return [nextChange, current(currentSlot)].compactMap { $0 }
+        return Conditions(topics: currentTopics, forecast: nextChange)
+    }
+}
+
+enum DialogueTopic: String, CaseIterable {
+    case clear, partlyCloudy, overcast, rain, snow, mixed, hot, cold, wind, dust
+}
+
+struct DialogueLibrary {
+    static let bundled = DialogueLibrary(directory: Bundle.main.resourceURL?.appendingPathComponent("Dialogue"))
+    let lines: [DialogueTopic: [String]]
+
+    init(directory: URL?) {
+        var result: [DialogueTopic: [String]] = [:]
+        for topic in DialogueTopic.allCases {
+            guard let url = directory?.appendingPathComponent(topic.rawValue + ".txt"),
+                  let text = try? String(contentsOf: url, encoding: .utf8) else { continue }
+            result[topic] = text.split(whereSeparator: \.isNewline).map(String.init)
+        }
+        lines = result
+    }
+}
+
+/// Draw without replacement while the same weather conditions apply.
+struct CharacterConversation {
+    private var activeTopics: [DialogueTopic] = []
+    private var weatherDeck: [String] = []
+    private var everydayDeck: [String] = []
+    private var last: String?
+    private var turn = 0
+
+    mutating func next(_ conditions: CharacterDialogue.Conditions, library: DialogueLibrary = .bundled) -> String {
+        if conditions.topics != activeTopics {
+            activeTopics = conditions.topics
+            weatherDeck.removeAll()
+        }
+        defer { turn += 1 }
+        let line: String
+        if turn == 0, let forecast = conditions.forecast {
+            line = forecast
+        } else if turn % 4 != 3, !activeTopics.isEmpty {
+            if weatherDeck.isEmpty {
+                weatherDeck = activeTopics.flatMap { library.lines[$0] ?? [] }.shuffled()
+                Self.avoidRepeat(&weatherDeck, last: last)
+            }
+            line = weatherDeck.popLast() ?? casualLine()
+        } else {
+            line = casualLine()
+        }
+        last = line
+        return line
+    }
+
+    private mutating func casualLine() -> String {
+        if everydayDeck.isEmpty {
+            everydayDeck = CharacterDialogue.everyday.shuffled()
+            Self.avoidRepeat(&everydayDeck, last: last)
+        }
+        return everydayDeck.removeLast()
+    }
+
+    private static func avoidRepeat(_ deck: inout [String], last: String?) {
+        if deck.count > 1, deck.last == last { deck.swapAt(0, deck.count - 1) }
     }
 }

@@ -6,6 +6,7 @@ final class LiveWeatherStore: ObservableObject {
     @Published private(set) var region: WeatherRegion?
     @Published private(set) var followsCurrentLocation = false
     private(set) var selectionRevision = 0
+    @Published private(set) var guestSavedRegions: [WeatherRegion] = []
     @Published private(set) var recentRegions: [WeatherRegion] = []
     @Published private(set) var today: TodayWeather?
     @Published private(set) var weekly: WeeklyWeather?
@@ -20,6 +21,7 @@ final class LiveWeatherStore: ObservableObject {
     @Published private(set) var timelineRetryAt: Date?
     static let savedRegionKey = "weather.selectedRegion.v1"
     private static let currentLocationModeKey = "weather.followsCurrentLocation.v1"
+    private static let guestSavedKey = "weather.guestSavedRegions.v1"
     private static let recentRegionsKey = "weather.recentRegions.v1"
     private static let recentLimit = 10
     private let defaults: UserDefaults
@@ -39,6 +41,10 @@ final class LiveWeatherStore: ObservableObject {
         } else {
             defaults.removeObject(forKey: Self.savedRegionKey)
         }
+        if let data = defaults.data(forKey: Self.guestSavedKey),
+           let stored = try? JSONDecoder().decode([WeatherRegion].self, from: data) {
+            guestSavedRegions = Array(stored.filter { Self.isValid($0) }.prefix(Self.recentLimit))
+        }
         if let data = defaults.data(forKey: Self.recentRegionsKey),
            let history = try? JSONDecoder().decode([WeatherRegion].self, from: data) {
             recentRegions = Array(history.filter { Self.isValid($0) }.prefix(Self.recentLimit))
@@ -50,6 +56,23 @@ final class LiveWeatherStore: ObservableObject {
     private static func isValid(_ region: WeatherRegion) -> Bool {
         !region.id.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
         !region.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    func saveGuestRegion(_ region: WeatherRegion) throws {
+        guard !guestSavedRegions.contains(where: { $0.id == region.id }) else { return }
+        guard guestSavedRegions.count < Self.recentLimit else {
+            throw WeatherAPIError(code: "GUEST_LIMIT", message: "지역은 10개까지 저장할 수 있어요. 지역 관리에서 한 곳을 삭제해 주세요.", retryAfterSeconds: nil)
+        }
+        try setGuestRegions(guestSavedRegions + [region])
+    }
+
+    func removeGuestRegion(_ id: String) throws {
+        try setGuestRegions(guestSavedRegions.filter { $0.id != id })
+    }
+
+    private func setGuestRegions(_ items: [WeatherRegion]) throws {
+        defaults.set(try JSONEncoder().encode(items), forKey: Self.guestSavedKey)
+        guestSavedRegions = items
     }
 
     func select(_ region: WeatherRegion, usingCurrentLocation: Bool = false) {

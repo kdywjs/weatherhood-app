@@ -62,6 +62,14 @@ struct WeatherAPIChecks {
             precondition(hour.lightningExpected == expected)
         }
         let today = try decode(fixture())
+        precondition(today.current.feelsLikeC == nil && today.hour(at: 7 * 60)?.feelsLikeC == nil)
+        let currentWithFeelsLike = try JSONDecoder().decode(
+            TodayWeather.Current.self, from: Data(#"{"temperatureC":0,"feelsLikeC":-4.9}"#.utf8)
+        )
+        let hourWithFeelsLike = try JSONDecoder().decode(
+            WeatherHour.self, from: Data(#"{"temperatureC":3,"feelsLikeC":0}"#.utf8)
+        )
+        precondition(currentWithFeelsLike.feelsLikeC == -4.9 && hourWithFeelsLike.feelsLikeC == 0)
         func phase(_ minute: Int) -> SolarPhase { today.solarPhase(regionID: "A", selectedDate: "2026-11-29", minute: minute) }
         let boundaries: [(Int, SkyLighting)] = [
             (0, .night), (414, .night), (415, .morning), (504, .morning),
@@ -129,6 +137,22 @@ struct WeatherAPIChecks {
         precondition(relaunched.recentRegions.map(\.id) == ["B", "fail", "A"])
         relaunched.select(WeatherRegion(id: "gps", name: "현재 위치"), usingCurrentLocation: true)
         precondition(relaunched.recentRegions.map(\.id) == ["B", "fail", "A"])
+        precondition(relaunched.guestSavedRegions.isEmpty)
+        try relaunched.saveGuestRegion(chosen)
+        try relaunched.saveGuestRegion(chosen)
+        let guest = LiveWeatherStore(api: api, defaults: defaults)
+        precondition(guest.guestSavedRegions == [chosen])
+        for index in 1...9 {
+            try guest.saveGuestRegion(.init(id: String(index), name: String(index)))
+        }
+        do {
+            try guest.saveGuestRegion(.init(id: "over", name: "초과"))
+            preconditionFailure("Guest limit must preserve existing saves")
+        } catch let error as WeatherAPIError { precondition(error.code == "GUEST_LIMIT") }
+        try guest.removeGuestRegion(chosen.id)
+        let afterRemoval = LiveWeatherStore(api: api, defaults: defaults)
+        precondition(afterRemoval.guestSavedRegions.count == 9 && !afterRemoval.guestSavedRegions.contains(chosen))
+        precondition(afterRemoval.region?.id == "gps" && afterRemoval.followsCurrentLocation)
         let afterGPS = LiveWeatherStore(api: api, defaults: defaults)
         precondition(afterGPS.followsCurrentLocation && afterGPS.region?.id == "gps")
         afterGPS.select(WeatherRegion(id: "gps", name: "저장한 동네"))

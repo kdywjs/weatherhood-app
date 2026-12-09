@@ -243,8 +243,7 @@ struct WeatherAlertSettings: View {
             .navigationTitle("날씨 알림")
             .toolbar { Button("닫기") { dismiss() } }
             .sheet(isPresented: $choosing) {
-                WeatherRegionSearch(api: WeatherAPI(), region: draft.region, recentRegions: [],
-                                    requiresSelection: false) { region, _ in draft.region = region }
+                WeatherRegionSearch(api: WeatherAPI()) { draft.region = $0 }
             }
         }
         .alert("날씨 알림 권한이 필요해요", isPresented: $permissionDenied) {

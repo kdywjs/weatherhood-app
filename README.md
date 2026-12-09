@@ -8,9 +8,9 @@ Swift 6·SwiftUI·SpriteKit 기반 iOS 17+ 앱이다. 외부 패키지는 사용
 
 `Weatherhood.xcodeproj` → Weatherhood scheme → iPhone Simulator → Run. bundle ID는 `co.kr.ansandy.weatherhood`다. 공개 개발 API의 HTTPS 주소는 `WeatherAPI.swift`에 있다. 공급처 인증키·Apple 키는 앱에 넣지 않는다. ATS 예외나 인증서 검증 우회는 없다.
 
-처음 실행하면 현재 위치 또는 직접 검색으로 지역을 선택해야 한다. 선택 전에는 화면을 닫을 수 없다. 마지막 선택 지역의 ID·표시 정보를 로컬에 저장해 재실행 시 복원하고 날씨를 다시 조회한다. GPS 좌표나 날씨 응답을 영구 저장하지 않는다. 로그인·계정별 저장 목록은 별도 미연동 기능이다.
+처음 실행하면 현재 위치 또는 직접 검색으로 지역을 선택해야 한다. 선택 전에는 화면을 닫을 수 없다. 마지막 선택 지역의 ID·표시 정보를 로컬에 저장해 재실행 시 복원하고 날씨를 다시 조회한다. GPS 좌표나 날씨 응답을 영구 저장하지 않는다. DY에서 검색 결과를 선택하면 로그인 상태에 따라 계정 또는 기기에 저장한다. GPS로 확인한 현재 위치는 별도로 관리한다.
 
-현재 기온은 current, 시간 탐색 기온·하늘·강수·풍속은 해당 hourly 슬롯을 사용한다. 오늘 날짜·일출·일몰은 서버 응답에서 받는다. 주간은 확보된 날짜와 오전·오후를 표시한다. 누락을 샘플·0으로 채우지 않는다. 선택 시간은 최초/현재 복귀 시 한국 현재 시각이다. 시간은 연속 선의 점을 드래그해 탐색하고 `지금으로`로 복귀한다. 재생·되돌리기·아바타 꾸미기 하단 버튼은 제거했다.
+현재 기온은 current, 시간 탐색 기온·하늘·강수·풍속은 해당 hourly 슬롯을 사용한다. 오늘 날짜·일출·일몰은 서버 응답에서 받는다. 주간은 확보된 날짜와 오전·오후를 표시한다. 누락을 샘플·0으로 채우지 않는다. 선택 시간은 최초/현재 복귀 시 한국 현재 시각이다. DY 홈의 재생바는 지금부터 24시간 뒤까지 이어진다. 변화 아이콘이나 바를 눌러 시각을 고르고, `지금`으로 현재 날씨에 복귀한다. 비가 오는 시간대를 고르면 캐릭터가 해당 장소의 입구로 들어가 우산을 가져온다. 우산 반납과 겉옷 교체에도 같은 출입구를 사용한다.
 
 ## 코드 구조
 
@@ -81,6 +81,35 @@ xcrun swiftc -swift-version 6 Weatherhood/WeatherAPI.swift Weatherhood/MainWeath
   Tests/WeatherEffectMappingChecks.swift -o /tmp/weatherhood-effect-checks
 /tmp/weatherhood-effect-checks
 ```
+
+DY 캐릭터 에셋과 행동 선택 검사는 앱 루트에서 실행한다. 카탈로그 PNG에서 프레임별 픽셀을 직접 읽으므로 작업 디렉터리가 중요하다.
+
+```sh
+xcrun swiftc -O -swift-version 6 Weatherhood/WeatherAPI.swift Weatherhood/MainWeatherState.swift \
+  Weatherhood/WeatherDeveloperSettings.swift Weatherhood/WeatherEffectConfiguration.swift \
+  Weatherhood/StreetWardrobe.swift Weatherhood/StreetNPC.swift Tests/StreetNPCChecks.swift -o /tmp/weatherhood-npc-checks
+/tmp/weatherhood-npc-checks
+```
+
+
+DY의 시간 선택, 예보 변화 아이콘, 동네 슈퍼 동작은 시각과 날씨를 고정한 검사로 재현한다.
+
+```sh
+xcrun swiftc -swift-version 6 Weatherhood/HomeForecastPlayback.swift Tests/HomeForecastPlaybackChecks.swift \
+  -o /tmp/weatherhood-home-playback && /tmp/weatherhood-home-playback
+
+xcrun swiftc -swift-version 6 Weatherhood/WeatherAPI.swift Weatherhood/MainWeatherState.swift \
+  Weatherhood/WeatherDeveloperSettings.swift Weatherhood/WeatherEffectConfiguration.swift \
+  Weatherhood/ForecastPlaybackWindow.swift Tests/ForecastPlaybackChecks.swift \
+  -o /tmp/weatherhood-playback-markers && /tmp/weatherhood-playback-markers
+
+xcrun swiftc -swift-version 6 Weatherhood/WeatherAPI.swift Weatherhood/MainWeatherState.swift \
+  Weatherhood/WeatherDeveloperSettings.swift Weatherhood/WeatherEffectConfiguration.swift \
+  Weatherhood/StreetWardrobe.swift Weatherhood/StreetNPC.swift Weatherhood/CornerShopScene.swift \
+  Weatherhood/WeatherSceneLandmarks.swift \
+  Tests/CornerShopChecks.swift -o /tmp/weatherhood-shop-checks && /tmp/weatherhood-shop-checks
+```
+
 
 ## 참고 및 검증
 

@@ -1,5 +1,76 @@
 import Foundation
 
+/// A location chosen by the user, independent of the current weather.
+enum HomeBackground: String, CaseIterable, Identifiable {
+    case planet
+    case lampAlley, hanokLane, cornerShop
+    case riverside, railwayStop, bookshop, seaside, bakery
+    case bambooGrove, busStop, market, observatory, jejuLane
+    case myeongdong, seongsu
+    case florist, recordShop, laundromat, bathhouse, cinema, postOffice
+    case potteryStudio, harborTackle, rangerLodge, seasideCafe, stationOffice, cycleWorkshop
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .planet: "픽셀 행성"
+        case .lampAlley: "가로등 골목"
+        case .hanokLane: "한옥 담장길"
+        case .cornerShop: "동네 슈퍼 앞"
+        case .riverside: "한강 산책로"
+        case .railwayStop: "시골 간이역"
+        case .bookshop: "골목 책방"
+        case .seaside: "등대 선착장"
+        case .bakery: "동네 빵집"
+        case .bambooGrove: "대나무 숲길"
+        case .busStop: "버스 정류장"
+        case .market: "전통시장"
+        case .observatory: "언덕 천문대"
+        case .jejuLane: "제주 돌담길"
+        case .myeongdong: "명동 쇼핑거리"
+        case .seongsu: "성수 벽돌거리"
+        case .florist: "연남 꽃집"
+        case .recordShop: "홍대 레코드숍"
+        case .laundromat: "동네 세탁소"
+        case .bathhouse: "동네 목욕탕"
+        case .cinema: "단관 극장"
+        case .postOffice: "마을 우체국"
+        case .potteryStudio: "이천 도예공방"
+        case .harborTackle: "속초 낚시점"
+        case .rangerLodge: "산길 안내소"
+        case .seasideCafe: "바닷가 찻집"
+        case .stationOffice: "역전 매표소"
+        case .cycleWorkshop: "자전거 수리점"
+        }
+    }
+
+    var thumbnail: String {
+        self == .planet ? "MainPlanetDayClear" : streetArtwork + "Day"
+    }
+
+    private var streetArtwork: String {
+        "Home" + rawValue.prefix(1).uppercased() + rawValue.dropFirst()
+    }
+
+    /// Shared sky artwork is clipped to each street's own painted skyline.
+    func skyArtwork(for lighting: SkyLighting, sky: SkyPreviewLevel) -> String? {
+        guard self != .planet else { return nil }
+        let time = lighting == .night ? "Night" : "Day"
+        switch sky {
+        case .sunny: return "StreetSky" + time + "Clear"
+        case .partlyCloudy: return "StreetSky" + time + "Clouds"
+        case .overcast: return "StreetSky" + time + "Overcast"
+        case .unknown: return nil
+        }
+    }
+
+    func artwork(for lighting: SkyLighting, effects: WeatherEffectConfiguration, sunnySky: Bool) -> String {
+        if self == .planet { return sunnySky ? thumbnail : effects.artwork(for: lighting) }
+        return streetArtwork + (lighting == .night ? "Night" : "Day")
+    }
+}
+
 /// Visual draft mapping. Does not classify visibility, hazards or snow accumulation.
 struct WeatherEffectConfiguration: Equatable {
     var sky: SkyPreviewLevel = .unknown
@@ -94,6 +165,17 @@ enum RainPreviewLevel: String, CaseIterable, Identifiable {
     case heavy = "강한 비 · 20mm/h"
     case intense = "매우 강한 비 · 35mm/h"
     var id: String { rawValue }
+    /// Point size of a nearby streak. Distant rain uses the same profile at a smaller scale.
+    var streakSize: CGSize {
+        switch self {
+        case .none: .zero
+        case .light: CGSize(width: 2.6, height: 14)
+        case .moderate: CGSize(width: 3.3, height: 19)
+        case .heavy: CGSize(width: 4.2, height: 25)
+        case .intense: CGSize(width: 5, height: 30)
+        }
+    }
+
     var density: CGFloat {
         switch self {
         case .none: 0
@@ -261,6 +343,23 @@ struct WeeklyPresentation {
             summary = "오늘 " + (qualified ? selected.0 + " " : "") + selected.1.title
         } else {
             summary = nil
+        }
+    }
+}
+
+enum StreetOutfit: String {
+    case tee = "WearTee"
+    case longSleeve = "WearLongSleeve"
+    case jacket = "WearJacket"
+    case puffer = "WearPuffer"
+
+    init?(temperature: Double?) {
+        guard let temperature, temperature.isFinite else { return nil }
+        switch temperature {
+        case ..<5: self = .puffer
+        case ..<17: self = .jacket
+        case ..<24: self = .longSleeve
+        default: self = .tee
         }
     }
 }

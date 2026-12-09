@@ -3,11 +3,11 @@ import Combine
 import SpriteKit
 import CoreLocation
 
-/// Approved planet backgrounds; weather animation remains in SpriteKit.
+/// The chosen home background and weather effects share the selected forecast time.
 struct MainWeatherView: View {
-    @Binding var state: MainWeatherState
-    var onProfile: (WeatherScene, Int?, Bool, String) -> Void = { _, _, _, _ in }
+    var onProfile: (ProfileWeather) -> Void = { _ in }
     @ObservedObject var live: LiveWeatherStore
+    var homeBackground: HomeBackground = .cornerShop
     var onManageRegions: () -> Void = {}
     var regionManagementPresented = false
     var launchPermissionsResolved = true
@@ -16,11 +16,11 @@ struct MainWeatherView: View {
     @State private var openManagementAfterPicker = false
     @State private var regionPickerOpened = false
     @State private var showsRegionSearch = false
-    @State private var followsCurrentTime = true
-    @State private var selectedForecastDate: String?
-    @State private var hourlyPage = 0
+    @State private var playback = HomeForecastPlayback()
+    @State private var forecastWindow = ForecastPlaybackWindow(start: Date(), regionID: nil, today: nil, tomorrow: nil)
     @State private var didStart = false
     @State private var didShowStartupSpeech = false
+    @State private var previewHeldFamily: Int?
     @State private var previewSolarPhase: SolarPhase = .day
     @State private var showsWeekly = false
     @GestureState(resetTransaction: Transaction(animation: .easeInOut(duration: 0.2)))
@@ -29,10 +29,14 @@ struct MainWeatherView: View {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.displayScale) private var displayScale
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
+    @State private var walkStart = Date()
+    @State private var walkPausedAt: Date?
     @State private var characterSpeech: String?
-    @State private var characterTapCount = 0
+    @State private var conversation = CharacterConversation()
     @State private var characterFrame: CGRect = .zero
-    @State private var lastCharacterSpeech: String?
+    @State private var playbackPanelTop: CGFloat?
     @State private var speechID = UUID()
     @State private var notice: MainNotice?
     @State private var previewScene: WeatherScene?
@@ -56,22 +60,24 @@ struct MainWeatherView: View {
             return SolarConditions(phase: previewSolarPhase, lighting: previewSolarPhase == .night ? .night : .daylight)
         }
         guard let region = live.region else { return .unknown }
-        return selectedForecastDay?.solarConditions(regionID: region.id, selectedDate: displayedDate, minute: state.minute) ?? .unknown
+        return selectedForecastDay?.solarConditions(regionID: region.id, selectedDate: displayedDate, minute: selectedMinute) ?? .unknown
     }
     private var isNight: Bool { sun.lighting == .night }
-    private var displayedDate: String { selectedForecastDate ?? live.date }
+    private var followsCurrentTime: Bool { playback.followsNow }
+    private var selectedMinute: Int { WeatherClock.minute(playback.selection) }
+    private var displayedDate: String { WeatherClock.dateKey(playback.selection) }
     private var selectedForecastDay: (any HourlyWeatherDay)? { forecastDay(for: displayedDate) }
     private func forecastDay(for date: String) -> (any HourlyWeatherDay)? {
         if date == live.today?.date { return live.today }
         if date == live.tomorrow?.date { return live.tomorrow }
         return nil
     }
-    private var selectedHour: WeatherHour? { selectedForecastDay?.hour(at: state.minute) }
+    private var selectedHour: WeatherHour? { selectedForecastDay?.hour(at: selectedMinute) }
     private var selectedForecastError: String? {
         displayedDate == live.date ? live.todayError : live.timelineError
     }
     private var selectedTimeLabel: String {
-        "\(displayedDate == live.date ? "오늘" : "내일") · \(state.timeLabel)"
+        "\(displayedDate == live.date ? "오늘" : "내일") · \(String(format: "%02d:%02d", selectedMinute / 60, selectedMinute % 60))"
     }
     private var scene: WeatherScene {
         if let previewScene { return previewScene }
@@ -100,6 +106,9 @@ struct MainWeatherView: View {
             ? developerValues.effectConfiguration(sky: previewSky, rain: previewRain, wind: previewWind)
             : (selectedHour?.effects ?? WeatherEffectConfiguration())
         effects.solarPhase = sun.phase
+        if homeBackground != .planet && effects.rainFactor > 0 && effects.wind == .calm {
+            effects.wind = .light
+        }
         return effects
     }
     private var showsSunnySky: Bool {
@@ -108,7 +117,7 @@ struct MainWeatherView: View {
             && (effectPreview ? !developerValues.slotMissing : selectedHour != nil)
     }
     private var backgroundAsset: String {
-        showsSunnySky ? "MainPlanetDayClear" : displayedEffects.artwork(for: sun.lighting)
+        homeBackground.artwork(for: sun.lighting, effects: displayedEffects, sunnySky: showsSunnySky)
     }
     private var weeklyPresentation: WeeklyPresentation {
         WeeklyPresentation(day: live.weekly?.daily.first { $0.date == live.date },
@@ -121,29 +130,31 @@ struct MainWeatherView: View {
         min(1, max(0, (showsWeekly ? 1 : 0) + switcherDrag))
     }
 
+    private var usesStackedHeader: Bool { typeSize >= .xxLarge }
+    private var headerHeight: CGFloat { usesStackedHeader ? 100 : 52 }
+
     private var weatherCanvas: some View {
         GeometryReader { geometry in
             let height = max(0, geometry.size.height)
             Group {
                 if typeSize.isAccessibilitySize {
-                    ScrollView(.vertical) {
-                        mainPanel(height: height)
-                            .frame(width: geometry.size.width)
-                    }
-                    .scrollIndicators(.hidden)
-                    .scrollBounceBehavior(.basedOnSize)
-                    .scrollDisabled(showsWeekly)
+                    accessibleHomeSummary(in: geometry)
                 } else {
                     mainPanel(height: height)
                 }
             }
             .frame(width: geometry.size.width, height: height, alignment: .top)
+            .overlay {
+                if !showsWeekly && (homeBackground != .planet || typeSize.isAccessibilitySize) {
+                    streetCharacter(in: geometry)
+                }
+            }
             .allowsHitTesting(!showsWeekly)
             .accessibilityHidden(showsWeekly)
             .overlay(alignment: .top) {
                 WeatherInfoView(live: live, presentation: weeklyPresentation, isPresented: showsWeekly,
                                 chooseRegion: openRegionPicker, close: closeWeekly)
-                    .padding(.top, typeSize.isAccessibilitySize ? 116 : 64)
+                    .padding(.top, headerHeight + 12)
                     .offset(x: geometry.size.width * (1 - weeklyProgress))
                     .allowsHitTesting(showsWeekly && switcherDrag == 0)
                     .accessibilityHidden(!showsWeekly)
@@ -161,14 +172,16 @@ struct MainWeatherView: View {
                 let minX = halfWidth + 12
                 let maxX = max(minX, geometry.size.width - halfWidth - 12)
                 let minY = halfHeight + 8
-                let maxY = max(minY, geometry.size.height - halfHeight - 140)
+                let panelTop = playbackPanelTop.map { $0 - geometry.frame(in: .global).minY }
+                    ?? (geometry.size.height - 140)
+                let maxY = max(minY, min(geometry.size.height, panelTop) - halfHeight - 8)
                 let origin = developerPosition ?? CGPoint(x: maxX, y: maxY)
                 let center = CGPoint(
                     x: min(maxX, max(minX, origin.x + developerDrag.width)),
                     y: min(maxY, max(minY, origin.y + developerDrag.height))
                 )
                 developerMenu
-                    .frame(width: min(116, max(0, geometry.size.width - 24)))
+                    .frame(width: usesStackedHeader ? 44 : min(116, max(0, geometry.size.width - 24)))
                     .fixedSize(horizontal: false, vertical: true)
                     .onGeometryChange(for: CGSize.self) { $0.size } action: { developerButtonSize = $0 }
                     .position(center)
@@ -178,7 +191,6 @@ struct MainWeatherView: View {
                         }
                         .onEnded { value in
                             if abs(value.translation.width) < 8 && abs(value.translation.height) < 8 {
-                                state.pause()
                                 showsDeveloperMenu = true
                                 return
                             }
@@ -187,8 +199,9 @@ struct MainWeatherView: View {
                                 y: min(maxY, max(minY, origin.y + value.translation.height))
                             )
                         })
+                    .accessibilityLabel("개발자 모드")
                     .accessibilityAddTraits(.isButton)
-                    .accessibilityAction { state.pause(); showsDeveloperMenu = true }
+                    .accessibilityAction { showsDeveloperMenu = true }
                     .accessibilityHint("드래그하여 위치 이동, 탭하여 개발자 설정 열기")
                     .accessibilityAction(named: "버튼 위치 초기화") { developerPosition = nil }
             }
@@ -198,17 +211,38 @@ struct MainWeatherView: View {
         }
         #endif
         .overlay(alignment: .bottom) {
-            if !showsWeekly { timeline }
+            if !showsWeekly {
+                timeline
+                    .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { playbackPanelTop = $0 }
+            }
         }
         .background {
             GeometryReader { backgroundGeometry in
-                // Rain is animated separately; never use a plate with baked-in streaks.
-                PlanetBackground(asset: backgroundAsset)
-                    .overlay { SkyLightWash(lighting: sun.lighting, effects: displayedEffects) }
-                    .frame(width: backgroundGeometry.size.width, height: backgroundGeometry.size.height)
+                let fullHeight = backgroundGeometry.size.height
+                let fittedHeight = streetPlateHeight(fullHeight: fullHeight, origin: backgroundGeometry.frame(in: .global).minY)
+                ZStack(alignment: .top) {
+                    if fittedHeight < fullHeight {
+                        extendedPavement(fullHeight: fullHeight, streetHeight: fittedHeight)
+                    }
+                    // Wet pavement, animated details, doors and the actor use the same plate height.
+                    streetOrPlanetPlate
+                        .overlay {
+                            if homeBackground != .planet && displayedEffects.rainFactor > 0 {
+                                WetStreetReflection(asset: backgroundAsset)
+                            }
+                            if homeBackground == .cornerShop && !reduceMotion {
+                                CornerShopDetails(asset: backgroundAsset, active: scenePhase == .active,
+                                                  windy: displayedEffects.wind != .calm)
+                            }
+                        }
+                        .frame(width: backgroundGeometry.size.width, height: fittedHeight)
+                        .clipped()
+                }
+                    .frame(width: backgroundGeometry.size.width, height: fullHeight, alignment: .top)
+                    .overlay { solarWash }
                     .clipped()
                     .overlay {
-                        if showsSunnySky {
+                        if homeBackground == .planet && showsSunnySky {
                             MainPixelSunnySky(active: scenePhase == .active,
                                               reduceMotion: reduceMotion)
                                 .allowsHitTesting(false)
@@ -220,7 +254,7 @@ struct MainWeatherView: View {
                             RainBackground(active: scenePhase == .active,
                                            rain: effectPreview ? previewRain : .moderate,
                                            wind: effectPreview ? previewWind : .light,
-                                           effects: displayedEffects)
+                                           effects: displayedEffects, showsPlanetStars: homeBackground == .planet)
                                 .allowsHitTesting(false)
                                 .accessibilityHidden(true)
                         }
@@ -245,11 +279,21 @@ struct MainWeatherView: View {
         .onReceive(clock) { now in
             guard scenePhase == .active else { return }
             live.refreshIfNeeded(now: now)
-            if followsCurrentTime && !effectPreview { state.scrub(to: Double(WeatherClock.minute(now))) }
-            else if !effectPreview { state.advance() }
+            if followsCurrentTime && !effectPreview { playback.updateCurrentTime(now) }
         }
-        .onChange(of: live.date) { _, _ in resetToNow(); resetCharacterSpeech() }
-        .onChange(of: live.region?.id) { _, _ in effectPreview = false; resetToNow(); resetCharacterSpeech() }
+        .onReceive(live.$today.combineLatest(live.$tomorrow)) { today, tomorrow in
+            rebuildWindow(today: today, tomorrow: tomorrow)
+        }
+        .onChange(of: playback.start) { _, _ in rebuildWindow(today: live.today, tomorrow: live.tomorrow) }
+        .onChange(of: live.date) { _, _ in
+            playback.refreshWindow(now: Date())
+            resetCharacterSpeech()
+        }
+        .onChange(of: live.region?.id) { _, _ in
+            resetToNow()
+            resetCharacterSpeech()
+            rebuildWindow(today: live.today, tomorrow: live.tomorrow)
+        }
         .onChange(of: showsWeekly) { _, _ in characterSpeech = nil }
         .task(id: startupSpeechReady) {
             guard startupSpeechReady, !didShowStartupSpeech else { return }
@@ -302,36 +346,34 @@ struct MainWeatherView: View {
             launchLocationRestored = true
         }
         .onChange(of: scenePhase) { _, phase in
-            if phase != .active { state.pause(); characterSpeech = nil }
+            if phase != .active { characterSpeech = nil }
             else {
+                playback.refreshWindow(now: Date())
                 live.refreshIfNeeded()
                 if launchLocationRestored, live.followsCurrentLocation, !showsRegionSearch, !regionManagementPresented { resolveCurrentRegion() }
             }
         }
-        .onDisappear { state.pause(); characterSpeech = nil }
+        .onDisappear { characterSpeech = nil }
         #if DEBUG || WEATHERHOOD_TESTING
         .sheet(isPresented: $showsDeveloperSettings) {
             WeatherDeveloperSettings(values: $developerValues, sky: $previewSky,
                                      enabled: $effectPreview, rain: $previewRain, wind: $previewWind)
         }
-        .onChange(of: effectPreview) { _, enabled in
-            resetCharacterSpeech()
-            if enabled { state.pause() }
-        }
+        .onChange(of: effectPreview) { resetCharacterSpeech() }
         .task(id: "\(live.today?.date ?? ""):\(live.tomorrow?.date ?? "")") {
             guard ProcessInfo.processInfo.environment["WEATHERHOOD_VERIFY_HOURLY"] == "1",
                   live.today != nil, let tomorrow = live.tomorrow else { return }
             resetToNow()
             let originalDate = displayedDate
             let nextDay = WeatherClock.day(tomorrow.date)!
-            selectHourlyForecast(nextDay, isNow: false)
-            precondition(displayedDate == tomorrow.date && state.minute == 0 && !followsCurrentTime)
+            selectHourlyForecast(nextDay)
+            precondition(displayedDate == tomorrow.date && selectedMinute == 0 && !followsCurrentTime)
             precondition(selectedForecastDay?.date == tomorrow.date)
             precondition(selectedHour?.temperatureC == tomorrow.hour(at: 0)?.temperatureC)
-            selectHourlyForecast(nextDay.addingTimeInterval(3600), isNow: false)
-            precondition(displayedDate == tomorrow.date && state.minute == 60 && !followsCurrentTime)
-            selectHourlyForecast(Date(), isNow: true)
-            precondition(displayedDate == originalDate && followsCurrentTime && selectedForecastDate == nil)
+            selectHourlyForecast(nextDay.addingTimeInterval(3600))
+            precondition(displayedDate == tomorrow.date && selectedMinute == 60 && !followsCurrentTime)
+            resetToNow()
+            precondition(displayedDate == originalDate && followsCurrentTime)
             FileHandle.standardOutput.write(Data("PASS: hourly next-day selection and now selection\n".utf8))
         }
         .onAppear {
@@ -339,6 +381,9 @@ struct MainWeatherView: View {
             if ProcessInfo.processInfo.environment["WEATHERHOOD_SHOW_WEEKLY"] == "1" { openWeekly() }
             if let value = ProcessInfo.processInfo.environment["WEATHERHOOD_SOLAR_PREVIEW"],
                let phase = SolarPhase(rawValue: value) { previewSolarPhase = phase }
+            if ProcessInfo.processInfo.environment["WEATHERHOOD_COLD_CUP_PREVIEW"] == "1" { previewActivity(.cocoa) }
+            if let raw = ProcessInfo.processInfo.environment["WEATHERHOOD_NPC_PREVIEW"],
+               let sample = ActivityPreview(rawValue: raw) { previewActivity(sample) }
             if let value = ProcessInfo.processInfo.environment["WEATHERHOOD_DESIGN_PRESET"],
                let preset = WeatherDesignPreset(rawValue: value) { selectDesign(preset) }
             if ProcessInfo.processInfo.environment["WEATHERHOOD_CHARACTER_SPEECH"] == "1" { speakCharacter() }
@@ -359,12 +404,16 @@ struct MainWeatherView: View {
                     Button(preset.title) { selectDesign(preset) }
                 }
             }
+            Section("옷차림과 행동") {
+                ForEach(ActivityPreview.allCases, id: \.self) { sample in
+                    Button(sample.title) { previewActivity(sample) }
+                }
+            }
             Picker("디자인 조명 · 실제 API와 별개", selection: $previewSolarPhase) {
                 ForEach(SolarPhase.allCases) { Text($0.title).tag($0) }
             }
             Button("스펙 전체 설정") {
                 showsDeveloperMenu = false
-                state.pause()
                 showsDeveloperSettings = true
             }
             Toggle("배경 효과 미리보기", isOn: $effectPreview)
@@ -396,19 +445,29 @@ struct MainWeatherView: View {
     }
 
     private var developerMenu: some View {
-            HStack(spacing: 4) {
+        Group {
+            if usesStackedHeader {
                 Image(systemName: "slider.horizontal.3")
-                Text("개발자 모드")
-                if effectPreview {
-                    Rectangle().fill(WeeklyPixel.highlight).frame(width: 4, height: 4)
+                    .font(.system(size: 19, weight: .bold))
+                    .frame(width: 44, height: 44)
+                    .overlay(alignment: .topTrailing) {
+                        if effectPreview { Rectangle().fill(WeeklyPixel.highlight).frame(width: 5, height: 5).padding(6) }
+                    }
+                    .background { mainPanelShape }
+            } else {
+                HStack(spacing: 4) {
+                    Image(systemName: "slider.horizontal.3")
+                    Text("개발자 모드")
+                    if effectPreview { Rectangle().fill(WeeklyPixel.highlight).frame(width: 4, height: 4) }
                 }
+                .font(.custom(WeatherhoodTypography.pixelBoldName, size: 11, relativeTo: .caption2))
+                .padding(6)
+                .background { mainPanelShape }
+                .frame(minHeight: 44)
             }
-            .font(.custom(WeatherhoodTypography.pixelBoldName, size: 11, relativeTo: .caption2))
+        }
             .foregroundStyle(WeeklyPixel.ink)
-            .padding(.horizontal, 6)
-            .padding(.vertical, 6)
-            .background { mainPanelShape }
-            .frame(minHeight: 44)
+            .accessibilityElement(children: .ignore)
             .accessibilityValue(effectPreview
                 ? "테스트 중. \(previewSolarPhase.title), \(displayedCondition). \(developerValues.manualEffects ? "수동 강도" : "설정 데이터로 배경 연출 중")"
                 : "실제 날씨 표시 중")
@@ -434,24 +493,46 @@ struct MainWeatherView: View {
     }
     #endif
 
+    // Keep large weather text above the actor, including on shorter screens with a tall playback bar.
+    private func accessibleHomeSummary(in geometry: GeometryProxy) -> some View {
+        let topInset = geometry.safeAreaInsets.top
+        let fullHeight = geometry.size.height + topInset + geometry.safeAreaInsets.bottom
+        let plateHeight = streetPlateHeight(fullHeight: fullHeight, origin: geometry.frame(in: .global).minY - topInset)
+        let characterHeight = spriteHeight(min(plateHeight * 0.17, geometry.size.width * 0.34))
+        let landmarks = homeBackground.sceneLandmarks
+        let feet = landmarks.map { min($0.pavement.feet, $0.doorstep.feet) } ?? 0.79
+        let summaryHeight = max(44, plateHeight * feet - characterHeight - topInset - headerHeight - 6)
+        return ScrollView(.vertical) {
+            VStack(alignment: .leading, spacing: 6) {
+                forecastSummary
+                if let characterSpeech {
+                    Text(characterSpeech)
+                        .font(WeatherhoodTypography.font(.body))
+                        .foregroundStyle(WeeklyPixel.ink)
+                        .padding(10)
+                        .weeklyPixelPanel(fill: PixelPalette.cream)
+                        .accessibilityLabel("캐릭터 말풍선, \(characterSpeech)")
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 16)
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        .frame(maxWidth: .infinity)
+        .frame(height: summaryHeight)
+        .padding(.top, headerHeight)
+        .opacity(1 - weeklyProgress)
+        .simultaneousGesture(openWeeklyGesture)
+        .accessibilityAction(named: "주간 날씨 보기", openWeekly)
+    }
+
     private func mainPanel(height: CGFloat) -> some View {
         VStack(spacing: 0) {
-            if typeSize.isAccessibilitySize {
-                sceneContent(height: temperatureSize * 1.5 + 480)
-                    .opacity(1 - weeklyProgress)
-                PlanetBackground(asset: backgroundAsset).frame(height: 300)
-                    .overlay { SkyLightWash(lighting: sun.lighting, effects: displayedEffects) }
-                    .accessibilityLabel("\(scene.title) 하늘과 크레이터가 있는 행성 배경")
-                    .padding(.vertical, 16)
-                    .opacity(1 - weeklyProgress)
-            } else {
-                // Keep the header and timeline anchored to the viewport, not scroll content.
-                sceneContent(height: max(0, height - 220))
-                    .opacity(1 - weeklyProgress)
-            }
+            sceneContent(height: max(0, height - 220))
+                .opacity(1 - weeklyProgress)
             Spacer(minLength: 0)
         }
-        .padding(.top, typeSize.isAccessibilitySize ? 104 : 52)
+        .padding(.top, headerHeight)
         .padding(.horizontal, 16)
         .frame(maxWidth: .infinity, minHeight: height, alignment: .top)
         .contentShape(Rectangle())
@@ -480,7 +561,6 @@ struct MainWeatherView: View {
                     transaction.animation = nil
                     translation = value.translation.width / max(1, segment)
                 }
-                .onChanged { _ in state.pause() }
                 .onEnded { value in
                     let isTap = abs(value.translation.width) < 4 && abs(value.translation.height) < 4
                     let target = isTap
@@ -492,53 +572,75 @@ struct MainWeatherView: View {
                 })
         }
         .frame(height: 44)
-        .frame(maxWidth: typeSize.isAccessibilitySize ? .infinity : 216)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("날씨 화면 전환")
-        .accessibilityValue(showsWeekly ? "주간 날씨" : "현재 날씨")
-        .accessibilityAdjustableAction { direction in
-            if direction == .increment { openWeekly() }
-            else if direction == .decrement { closeWeekly() }
+        .frame(maxWidth: usesStackedHeader ? .infinity : 216)
+        .accessibilityRepresentation {
+            Picker("날씨 화면 전환", selection: Binding(get: { showsWeekly }, set: { weekly in
+                if weekly { openWeekly() } else { closeWeekly() }
+            })) {
+                Text("현재 날씨").tag(false)
+                Text("주간 날씨").tag(true)
+            }
+            .pickerStyle(.segmented)
+            .dynamicTypeSize(...DynamicTypeSize.accessibility2)
+            .frame(height: 44)
         }
     }
 
     private func switchLabel(_ title: String, selected: Bool) -> some View {
-            Text(title)
-                .font(WeatherhoodTypography.font(.footnote, weight: .bold, family: .weeklyPixel))
-                .foregroundStyle(selected ? PixelPalette.ink : PixelPalette.ink.opacity(0.75))
-                .frame(maxWidth: .infinity, minHeight: 44)
+        ViewThatFits(in: .horizontal) {
+            Text(title).fixedSize()
+            Text(title == "현재 날씨" ? "현재" : "주간").fixedSize()
+        }
+        .font(WeatherhoodTypography.font(.footnote, weight: .bold, family: .weeklyPixel))
+        .lineLimit(1)
+        .dynamicTypeSize(...DynamicTypeSize.accessibility2)
+        .foregroundStyle(selected ? PixelPalette.ink : PixelPalette.ink.opacity(0.75))
+        .frame(maxWidth: .infinity, minHeight: 44)
+    }
+
+    private var profileButton: some View {
+        Button {
+            onProfile(ProfileWeather(scene: scene, temperature: temperature, isPreview: effectPreview,
+                                     lighting: sun.lighting, effects: displayedEffects, sunnySky: showsSunnySky))
+        } label: {
+            PixelIcon(name: "person", size: 22)
+                .foregroundStyle(WeeklyPixel.ink)
+                .padding(8)
+                .weeklyPixelPanel(fill: WeeklyPixel.paper.opacity(reduceTransparency ? 1 : 0.58))
+                .frame(width: 52, height: 52)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).accessibilityLabel("마이 화면")
     }
 
     private var header: some View {
         GeometryReader { geometry in
-            let switchWidth = min(188, geometry.size.width * 0.54)
-            let locationWidth = max(44, (geometry.size.width - switchWidth) / 2 - 6)
-            ZStack(alignment: .top) {
-                weatherSwitcher
-                    .frame(width: typeSize.isAccessibilitySize ? geometry.size.width : switchWidth)
-                    .padding(.top, typeSize.isAccessibilitySize ? 56 : 4)
-                HStack(spacing: 0) {
-                    locationButton
-                        .frame(width: typeSize.isAccessibilitySize ? geometry.size.width - 60 : locationWidth,
-                               alignment: .center)
-                    Spacer(minLength: 0)
-                    Button { state.pause(); onProfile(scene, temperature, effectPreview, backgroundAsset) } label: {
-                        PixelIcon(name: "person", size: 22)
-                            .foregroundStyle(WeeklyPixel.ink)
-                            .padding(8)
-                            .weeklyPixelPanel(fill: WeeklyPixel.paper.opacity(reduceTransparency ? 1 : 0.58))
-                            .frame(width: 52, height: 52)
-                            .contentShape(Rectangle())
+            if usesStackedHeader {
+                VStack(spacing: 4) {
+                    HStack(spacing: 8) {
+                        locationButton
+                        profileButton
                     }
-                    .buttonStyle(.plain).accessibilityLabel("마이 화면")
+                    .frame(height: 52)
+                    weatherSwitcher
+                }
+            } else {
+                let switchWidth = min(188, geometry.size.width * 0.54)
+                let locationWidth = max(44, (geometry.size.width - switchWidth) / 2 - 6)
+                ZStack(alignment: .top) {
+                    weatherSwitcher.frame(width: switchWidth).padding(.top, 4)
+                    HStack(spacing: 0) {
+                        locationButton.frame(width: locationWidth)
+                        Spacer(minLength: 0)
+                        profileButton
+                    }
                 }
             }
         }
-        .frame(height: typeSize.isAccessibilitySize ? 104 : 52)
+        .frame(height: headerHeight)
     }
     private func openRegionPicker() {
         guard launchPermissionsResolved else { return }
-        state.pause()
         regionPickerOpened = true
         passiveLocation.cancel()
         showsRegionSearch = true
@@ -584,11 +686,12 @@ struct MainWeatherView: View {
         Button(action: openRegionPicker) {
             HStack(spacing: 3) {
                 Text(live.region?.headerName ?? "지역 선택")
-                    .lineLimit(2)
+                    .lineLimit(usesStackedHeader ? 1 : 2)
                     .multilineTextAlignment(.center)
                 PixelIcon(name: "chevron.down", size: 10)
             }
             .font(WeatherhoodTypography.font(.caption, weight: .bold, family: .weeklyPixel))
+            .dynamicTypeSize(...DynamicTypeSize.accessibility2)
             .foregroundStyle(.white)
             .padding(.horizontal, 4)
             .frame(maxWidth: .infinity, minHeight: 36)
@@ -606,35 +709,171 @@ struct MainWeatherView: View {
 
     private func resetCharacterSpeech() {
         characterSpeech = nil
-        characterTapCount = 0
-        lastCharacterSpeech = nil
+        conversation = CharacterConversation()
     }
 
     private func speakCharacter() {
         didShowStartupSpeech = true
-        let weather = effectPreview ? [
-            "테스트 날씨야. \(displayedCondition).",
-            "지금은 \(displayedCondition) 상태를 보고 있어.",
-            "\(displayedCondition) 날씨를 테스트 중이야."
-        ] : CharacterDialogue.messages(today: live.todayError == nil ? live.today : nil, regionID: live.region?.id)
-        let next = CharacterDialogue.next(weather: weather, tapIndex: characterTapCount,
-                                          previous: lastCharacterSpeech)
-        characterTapCount += 1
-        lastCharacterSpeech = next
-        characterSpeech = next
+        if effectPreview {
+            let slotAvailable = !developerValues.slotMissing
+            let skyCodes: [SkyPreviewLevel: String] = [.sunny: "clear", .partlyCloudy: "partly_cloudy", .overcast: "cloudy"]
+            let topics = CharacterDialogue.topics(
+                precipitation: slotAvailable ? developerValues.precipitation : nil,
+                sky: skyCodes[previewSky], temperature: temperatureValue,
+                strongWind: slotAvailable && displayedEffects.wind == .strong, poorAir: hasPoorParticleGrade)
+            characterSpeech = "테스트 · " + conversation.next(.init(topics: topics))
+        } else {
+            let conditions = CharacterDialogue.conditions(today: live.todayError == nil ? live.today : nil,
+                                                          regionID: live.region?.id)
+            characterSpeech = conversation.next(conditions)
+        }
         speechID = UUID()
     }
 
-    private func character(height: CGFloat) -> some View {
+    private var hasPoorParticleGrade: Bool {
+        let grades: [String?]
+        if effectPreview {
+            let current = developerValues.useCurrentAir
+            guard current || !developerValues.slotMissing else { return false }
+            let prefix = current ? "current" : "hourly"
+            grades = ["PM10", "PM25"].map { developerValues.grades[prefix + $0] }
+        } else {
+            let air = followsCurrentTime ? live.today?.current.airQuality : selectedHour?.airQuality
+            grades = [air?.pm10?.grade, air?.pm25?.grade]
+        }
+        return grades.contains("bad") || grades.contains("very_bad")
+    }
+
+    private var streetNPC: StreetNPC {
+        let precipitation: String?
+        if effectPreview {
+            precipitation = developerValues.slotMissing ? nil : developerValues.displayPrecipitation
+        } else {
+            precipitation = selectedHour?.precipitationType
+        }
+        return StreetNPC(temperature: temperatureValue, precipitation: precipitation,
+                         sunnyDay: showsSunnySky && sun.lighting == .daylight,
+                         windy: displayedEffects.wind == .strong, poorAir: hasPoorParticleGrade,
+                         seed: "\(live.region?.id ?? "")|\(displayedDate)",
+                         previewHeldFamily: effectPreview ? previewHeldFamily : nil)
+    }
+
+    private var streetOrPlanetPlate: some View {
+        PlanetBackground(asset: backgroundAsset)
+            .overlay {
+                if let artwork = homeBackground.skyArtwork(for: sun.lighting, sky: displayedEffects.sky) {
+                    Image(artwork)
+                        .resizable()
+                        .interpolation(.none)
+                        .mask {
+                            Image(backgroundAsset + "SkyMask")
+                                .resizable()
+                                .interpolation(.none)
+                        }
+                }
+            }
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+    }
+
+    private var solarWash: some View {
+        let effects = displayedEffects
+        let muted = homeBackground == .planet && (effects.sky == .overcast || effects.rainFactor > 0 || effects.snowRate > 0)
+        return SkyLightWash(lighting: sun.lighting, muted: muted)
+    }
+
+    private func streetPlateHeight(fullHeight: CGFloat, origin: CGFloat) -> CGFloat {
+        homeBackground.sceneLandmarks?.displayHeight(fullHeight: fullHeight, panelTop: playbackPanelTop.map { $0 - origin })
+            ?? fullHeight
+    }
+
+    /// Mirror the bottom of the painted road under the controls, so a taller panel never reveals a blank strip.
+    private func extendedPavement(fullHeight: CGFloat, streetHeight: CGFloat) -> some View {
+        Canvas { ctx, size in
+            let extra = fullHeight - streetHeight
+            guard extra > 0, streetHeight > 0 else { return }
+            ctx.clip(to: Path(CGRect(x: 0, y: streetHeight, width: size.width, height: extra)),
+                     style: FillStyle(antialiased: false))
+            let strip = min(extra, streetHeight * 0.10)
+            ctx.translateBy(x: 0, y: streetHeight)
+            ctx.scaleBy(x: 1, y: -extra / strip)
+            ctx.draw(ctx.resolve(Image(backgroundAsset).interpolation(.none)),
+                     in: CGRect(x: 0, y: -streetHeight, width: size.width, height: streetHeight))
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+
+    @ViewBuilder private func streetCharacter(in geometry: GeometryProxy) -> some View {
+        let viewport = geometry.size
+        let top = geometry.safeAreaInsets.top
+        let fullHeight = viewport.height + top + geometry.safeAreaInsets.bottom
+        let plateHeight = streetPlateHeight(fullHeight: fullHeight, origin: geometry.frame(in: .global).minY - top)
+        let target = min(plateHeight * 0.17, viewport.width * 0.34)
+        if let landmarks = homeBackground.sceneLandmarks {
+            let available = effectPreview ? !developerValues.slotMissing && developerValues.displayPrecipitation != "null"
+                : WeatherEffectConfiguration.normalizedPrecipitation(selectedHour?.precipitationType) != "null"
+            StreetWeatherScene(landmarks: landmarks, npc: streetNPC, signals: ShopSignals(precipitation: available, temperature: temperatureValue != nil),
+                            still: reduceMotion || voiceOver || scenePhase != .active || showsWeekly || showsRegionSearch || regionManagementPresented,
+                            artwork: backgroundAsset,
+                            viewport: viewport, plateHeight: plateHeight, topInset: top, height: spriteHeight(target)) {
+                height, items, pose in character(height: height, items: items, pose: pose)
+            }
+            .id(live.region?.id)
+            .id(homeBackground)
+        } else {
+            roamingCharacter(target: target)
+                .position(x: viewport.width / 2, y: plateHeight * 0.79 - top - spriteHeight(target) / 2)
+        }
+    }
+
+    private func spriteHeight(_ target: CGFloat) -> CGFloat {
+        max(1, floor(target * displayScale / 36)) / displayScale * 36
+    }
+
+    private func roamingCharacter(target: CGFloat) -> some View {
+        let height = spriteHeight(target)
+        let pixel = height / 36
+        let npc = streetNPC
+        let still = reduceMotion || voiceOver
+        let paused = still || scenePhase != .active || showsWeekly || showsRegionSearch || regionManagementPresented
+        return TimelineView(.animation(minimumInterval: 1 / 12.0, paused: paused)) { tick in
+            let elapsed = (walkPausedAt ?? tick.date).timeIntervalSince(walkStart)
+            let pose = npc.pose(elapsed: max(0, elapsed), reducedMotion: still)
+            character(height: height, items: npc.items, pose: pose)
+                .offset(x: CGFloat(pose.offsetPixels) * pixel)
+        }
+        .onChange(of: paused, initial: true) { _, value in pauseWalking(value) }
+        .onDisappear { pauseWalking(true) }
+        .onChange(of: npc.items) { _, _ in walkStart = walkPausedAt ?? Date() }
+    }
+
+    private func pauseWalking(_ paused: Bool) {
+        let now = Date()
+        if paused {
+            if walkPausedAt == nil { walkPausedAt = now }
+        } else if let since = walkPausedAt {
+            walkStart = walkStart.addingTimeInterval(now.timeIntervalSince(since))
+            walkPausedAt = nil
+        }
+    }
+
+    private func character(height: CGFloat, items: [WardrobeItem], pose: StreetNPCPose) -> some View {
         Button(action: speakCharacter) {
-            Image("PixelPlanetCharacter")
+            Image(pose.bodyAsset)
                 .resizable()
                 .interpolation(.none)
-                .scaledToFit()
-                .frame(height: height)
+                .overlay {
+                    StreetWardrobeOverlay(bodyAsset: pose.bodyAsset, items: items, front: pose.front, walkFrame: pose.walkFrame,
+                                          handLift: pose.handLift, gesture: pose.gesture, subject: pose.subject, turning: pose.turning, reachTarget: pose.reachTarget)
+                }
+                .frame(width: height, height: height)
+                .scaleEffect(x: pose.facesLeft ? -1 : 1, y: 1)
+                .brightness(isNight ? -0.08 : 0)
+                .offset(y: CGFloat(pose.bobPixels) * height / 36)
                 .background(alignment: .bottom) {
                     PixelPanel(step: 3).fill(PixelPalette.ink.opacity(isNight ? 0.22 : 0.15))
-                        .frame(width: height * 0.43, height: 12)
+                        .frame(width: height * 0.43, height: max(2, height * 0.05))
                         .padding(.bottom, height * 0.025)
                 }
                 .contentShape(Rectangle())
@@ -647,7 +886,7 @@ struct MainWeatherView: View {
         .accessibilityHint("탭하면 오늘 날씨나 짧은 이야기를 들려줘요")
         .accessibilityValue(characterSpeech ?? "")
         .overlay(alignment: .top) {
-            if let characterSpeech {
+            if let characterSpeech, !typeSize.isAccessibilitySize {
                 Text(characterSpeech)
                     .font(WeatherhoodTypography.font(size: 17, relativeTo: .body))
                     .foregroundStyle(Color(red: 0.26, green: 0.17, blue: 0.37))
@@ -657,6 +896,7 @@ struct MainWeatherView: View {
                     .padding(.horizontal, 22)
                     .padding(.top, 16)
                     .padding(.bottom, 28)
+                    .frame(width: 200)
                     .frame(maxWidth: 280)
                     .background {
                         CharacterSpeechShape()
@@ -666,7 +906,7 @@ struct MainWeatherView: View {
                     }
                     // Anchor the whole bubble above the image; wrapping grows upward.
                     .visualEffect { content, geometry in
-                        content.offset(y: -geometry.size.height - 36)
+                        content.offset(y: -geometry.size.height - 6)
                     }
                     .allowsHitTesting(false)
             }
@@ -679,37 +919,82 @@ struct MainWeatherView: View {
             .background(WeeklyPixelPanel().fill(WeeklyPixel.ink).offset(x: 1, y: 3))
     }
 
-    private var mainWeatherCard: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Text(WeatherClock.temperature(temperatureValue))
-                .font(WeatherhoodTypography.scaledFont(size: temperatureSize, weight: .bold))
-                .lineLimit(1)
-                .minimumScaleFactor(0.65)
-                .accessibilityLabel("\(effectPreview ? "테스트 기온" : followsCurrentTime ? "최신 기온" : "선택 시간 기온") \(WeatherClock.temperature(temperatureValue))")
-            HStack(spacing: 6) {
-                Text(displayedCondition)
-                if !effectPreview && selectedHour?.lightningExpected == true {
-                    Label("낙뢰 예상", systemImage: "bolt.fill")
-                }
+    private var mainTemperature: some View {
+        Text(WeatherClock.temperature(temperatureValue))
+            .font(WeatherhoodTypography.scaledFont(size: typeSize.isAccessibilitySize ? min(temperatureSize, 88) : temperatureSize, weight: .bold))
+            .lineLimit(1)
+            .minimumScaleFactor(0.65)
+            .accessibilityLabel("\(effectPreview ? "테스트 기온" : followsCurrentTime ? "최신 기온" : "선택 시간 기온") \(WeatherClock.temperature(temperatureValue))")
+    }
+
+    private var mainCondition: some View {
+        HStack(spacing: 6) {
+            Text(displayedCondition)
+                .accessibilityLabel(displayedEffects.sky == .unknown || displayedCondition == displayedEffects.sky.rawValue
+                                    ? displayedCondition : "\(displayedCondition), \(displayedEffects.sky.rawValue)")
+            if !effectPreview && selectedHour?.lightningExpected == true {
+                Label("낙뢰 예상", systemImage: "bolt.fill")
             }
-            .font(WeatherhoodTypography.font(.title, weight: .bold))
-            .fixedSize(horizontal: false, vertical: true)
-            .accessibilityElement(children: .combine)
-            if !followsCurrentTime && !effectPreview {
-                Text(selectedTimeLabel)
-                    .font(WeatherhoodTypography.font(.caption, family: .weeklyPixel))
-                    .padding(.top, 6)
+        }
+        .font(WeatherhoodTypography.font(typeSize.isAccessibilitySize ? .headline : .title, weight: .bold))
+        .fixedSize(horizontal: false, vertical: true)
+        .accessibilityElement(children: .combine)
+    }
+
+    @ViewBuilder private var feelsLikeLabel: some View {
+        if !effectPreview, let value = followsCurrentTime ? live.today?.current.feelsLikeC : selectedHour?.feelsLikeC {
+            Text("체감 \(WeatherClock.temperature(value))")
+                .font(WeatherhoodTypography.font(.caption, family: .weeklyPixel))
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.top, 6)
+        }
+    }
+
+    private var mainWeatherCard: some View {
+        Group {
+            if typeSize.isAccessibilitySize {
+                ViewThatFits(in: .horizontal) {
+                    HStack(alignment: .center, spacing: 16) {
+                        mainTemperature
+                        VStack(alignment: .leading, spacing: 0) {
+                            mainCondition
+                            feelsLikeLabel
+                        }
+                    }.fixedSize()
+                    VStack(alignment: .leading, spacing: 0) {
+                        mainTemperature
+                        mainCondition
+                        feelsLikeLabel
+                    }
+                }
+            } else {
+                VStack(alignment: .leading, spacing: 0) {
+                    mainTemperature
+                    mainCondition
+                    feelsLikeLabel
+                    if !followsCurrentTime && !effectPreview {
+                        Text(selectedTimeLabel)
+                            .font(WeatherhoodTypography.font(.caption, family: .weeklyPixel))
+                            .padding(.top, 6)
+                    }
+                }
             }
         }
         .foregroundStyle(isNight ? WeeklyPixel.paper : WeeklyPixel.ink)
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
+        .background {
+            if typeSize.isAccessibilitySize {
+                WeeklyPixelPanel().fill((isNight ? WeeklyPixel.ink : WeeklyPixel.paper)
+                    .opacity(reduceTransparency ? 1 : 0.88))
+            }
+        }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    private func sceneContent(height: CGFloat) -> some View {
+    private var forecastSummary: some View {
         VStack(alignment: .leading, spacing: 0) {
-            mainWeatherCard.padding(.top, 20)
+            mainWeatherCard.padding(.top, typeSize.isAccessibilitySize ? 6 : 20)
             if !effectPreview && (live.loading || selectedForecastError != nil) {
                 VStack(alignment: .leading, spacing: 6) {
                     if live.loading { ProgressView("날씨 불러오는 중") }
@@ -732,30 +1017,46 @@ struct MainWeatherView: View {
                     .pixelPanel()
                     .padding(.top, 8)
             }
+        }
+    }
+
+    private func sceneContent(height: CGFloat) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            forecastSummary
             Spacer(minLength: 0)
             Color.clear.frame(height: 1)
-                .accessibilityElement()
-                .accessibilityLabel("부드러운 크레이터가 있는 행성 지면")
+                .accessibilityHidden(true)
         }
         .frame(maxWidth: .infinity, alignment: .leading).frame(height: height, alignment: .top)
         .overlay(alignment: .bottom) {
-            character(height: min(300, max(120, height * 0.49)))
-                .padding(.bottom, 36)
+            if homeBackground == .planet {
+                GeometryReader { geometry in
+                    let target = min(height * 0.38, geometry.size.width * 0.40)
+                    roamingCharacter(target: target)
+                        .position(x: geometry.size.width / 2,
+                                  y: geometry.size.height - 36 - spriteHeight(target) / 2)
+                }
+            }
         }
         .contentShape(Rectangle())
-        .simultaneousGesture(DragGesture(minimumDistance: 30).onEnded { value in
+        .simultaneousGesture(openWeeklyGesture)
+        .accessibilityAction(named: "주간 날씨 보기", openWeekly)
+    }
+
+    private var openWeeklyGesture: some Gesture {
+        DragGesture(minimumDistance: 30).onEnded { value in
             guard !showsWeekly,
                   value.translation.width < -60,
                   abs(value.translation.width) > abs(value.translation.height) * 1.5 else { return }
             openWeekly()
-        })
-        .accessibilityAction(named: "주간 날씨 보기", openWeekly)
+        }
     }
+
     private var timeline: some View {
         VStack(alignment: .leading, spacing: 8) {
-            TimelineView(.everyMinute) { context in
-                mainHourlyCards(now: context.date)
-            }
+            ForecastPlaybackBar(window: forecastWindow, selection: playback.selection,
+                                onSeek: selectHourlyForecast,
+                                onNow: resetToNow)
             if let error = live.todayError ?? live.timelineError {
                 Text(error).font(WeatherhoodTypography.font(.subheadline))
                 Button("다시 불러오기") { live.refresh() }
@@ -775,91 +1076,19 @@ struct MainWeatherView: View {
         .padding(.bottom, 6)
     }
 
-    private func mainHourlyCards(now: Date) -> some View {
-        let allHours = WeatherClock.hourlyWindow(from: now)
-        let hours = stride(from: 0, to: allHours.count, by: 2).map { allHours[$0] }
-        let lastPage = max(0, (hours.count - 1) / 5)
-        let page = min(hourlyPage, lastPage)
-        // Keep five complete cards on the final page, overlapping the previous page if needed.
-        let start = min(page * 5, max(0, hours.count - 5))
-        let end = min(start + 5, hours.count)
-        return VStack(spacing: 2) {
-            HStack(spacing: 4) {
-                HStack(spacing: 4) {
-                    ForEach(start..<end, id: \.self) { index in
-                        mainHourlyCard(at: hours[index], isNow: index == 0, now: now)
-                    }
-                }
-                .frame(maxWidth: .infinity)
-                Button {
-                    selectHourlyForecast(Date(), isNow: true)
-                    hourlyPage = 0
-                } label: {
-                    MainHourlyReturnIcon()
-                        .fill(WeeklyPixel.ink, style: FillStyle(antialiased: false))
-                        .frame(width: 22, height: 22)
-                        .accessibilityHidden(true)
-                }
-                .buttonStyle(MainHourlyReturnButtonStyle())
-                .accessibilityLabel("현재 시간 날씨로 돌아가기")
-            }
-            .padding(.horizontal, 6)
-            .contentShape(Rectangle())
-            .simultaneousGesture(DragGesture(minimumDistance: 24).onEnded { value in
-                guard abs(value.translation.width) > abs(value.translation.height) * 1.25 else { return }
-                if value.translation.width < -30 { hourlyPage = min(lastPage, page + 1) }
-                else if value.translation.width > 30 { hourlyPage = max(0, page - 1) }
-            })
-        }
+    private func rebuildWindow(today: TodayWeather?, tomorrow: WeatherTimeline?) {
+        forecastWindow = ForecastPlaybackWindow(start: playback.start, regionID: live.region?.id,
+                                                today: today, tomorrow: tomorrow)
     }
 
-    private func mainHourlyCard(at instant: Date, isNow: Bool, now: Date) -> some View {
-        let date = WeatherClock.dateKey(instant)
-        let minute = WeatherClock.minute(instant)
-        let day = forecastDay(for: date)
-        let entry = day?.hour(at: minute)
-        let phase = day?.solarPhase(regionID: live.region?.id ?? "", selectedDate: date,
-                                   minute: isNow ? WeatherClock.minute(now) : minute) ?? .unknown
-        let effects = WeatherEffectConfiguration(skyCode: entry?.sky,
-                                                precipitationType: entry?.precipitationType, solarPhase: phase)
-        let selected = !effectPreview && (followsCurrentTime ? isNow : (displayedDate == date && state.minute / 60 == minute / 60))
-        let label = isNow ? "지금" : (minute == 0 && date != live.date ? "내일 0시" : "\(minute / 60)시")
-        return Button { selectHourlyForecast(instant, isNow: isNow) } label: {
-            VStack(spacing: 5) {
-                Text(label)
-                    .lineLimit(1).minimumScaleFactor(0.6)
-                    .font(WeatherhoodTypography.font(.caption, weight: selected ? .bold : .regular, family: .weeklyPixel))
-                MainHourlySprite(effects: effects)
-                Text(WeatherClock.temperature(entry?.temperatureC))
-                    .lineLimit(1).minimumScaleFactor(0.7)
-                    .font(WeatherhoodTypography.font(.callout, weight: .bold, family: .weeklyPixel))
-            }
-            .padding(.vertical, 8)
-            .frame(maxWidth: .infinity)
-            .foregroundStyle(WeeklyPixel.ink)
-            .background(selected ? WeeklyPixel.highlight : WeeklyPixel.tile.opacity(reduceTransparency ? 1 : 0.30))
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("\(date == live.date ? "오늘" : "내일") \(label), \(entry == nil ? "정보 없음" : effects.title), \(WeatherClock.temperature(entry?.temperatureC))")
-        .accessibilityAddTraits(selected ? [.isSelected] : [])
-    }
-
-    private func selectHourlyForecast(_ instant: Date, isNow: Bool) {
-        state.pause()
+    private func selectHourlyForecast(_ instant: Date) {
         effectPreview = false
         previewScene = nil
         characterSpeech = nil
-        if isNow { resetToNow() }
-        else {
-            followsCurrentTime = false
-            selectedForecastDate = WeatherClock.dateKey(instant)
-            state.scrub(to: Double(WeatherClock.minute(instant)))
-        }
+        playback.seek(to: instant)
     }
 
     private func openWeekly() {
-        state.pause()
         withAnimation(.easeInOut(duration: 0.2)) {
             showsWeekly = true
         }
@@ -869,22 +1098,55 @@ struct MainWeatherView: View {
         withAnimation(.easeInOut(duration: 0.2)) { showsWeekly = false }
     }
 
-    private func scrub(_ minute: Int) {
-        selectedForecastDate = nil
-        followsCurrentTime = false
+    private func resetToNow() {
         effectPreview = false
         previewScene = nil
-        state.scrub(to: Double(minute))
+        characterSpeech = nil
+        playback.follow(now: Date())
     }
-    private func resetToNow() {
-        hourlyPage = 0
-        selectedForecastDate = nil
-        followsCurrentTime = true
-        previewScene = nil
-        state.scrub(to: Double(WeatherClock.minute()))
+
+    #if DEBUG || WEATHERHOOD_TESTING
+    private func scrub(_ minute: Int) {
+        guard let midnight = WeatherClock.day(WeatherClock.dateKey(playback.start)) else { return }
+        var instant = midnight.addingTimeInterval(Double(minute * 60))
+        if instant < playback.start { instant = instant.addingTimeInterval(86400) }
+        selectHourlyForecast(instant)
     }
+    #endif
+    private enum ActivityPreview: String, CaseIterable {
+        case cocoa, icedCoffee, handFan, electricFan, rain, particles
+        var title: String {
+            switch self {
+            case .cocoa: "추운 날 · 핫초코"
+            case .icedCoffee: "더운 날 · 아이스커피"
+            case .handFan: "더운 날 · 부채"
+            case .electricFan: "더운 날 · 휴대용 선풍기"
+            case .rain: "비 · 우산"
+            case .particles: "미세먼지 · 마스크"
+            }
+        }
+    }
+
+    private func previewActivity(_ sample: ActivityPreview) {
+        selectDesign(sample == .rain ? .rain : .clear)
+        previewSolarPhase = .day
+        switch sample {
+        case .cocoa:
+            developerValues.numbers["temperature"] = 2
+            previewHeldFamily = 0
+        case .icedCoffee, .handFan, .electricFan:
+            developerValues.numbers["temperature"] = 32
+            previewHeldFamily = sample == .icedCoffee ? 2 : sample == .handFan ? 4 : 5
+        case .rain:
+            previewHeldFamily = 6
+        case .particles:
+            developerValues.grades["hourlyPM25"] = "bad"
+        }
+        walkStart = Date()
+    }
+
     private func selectDesign(_ preset: WeatherDesignPreset) {
-        state.pause()
+        previewHeldFamily = nil
         previewScene = nil
         previewSky = preset.sky
         developerValues = preset.values
@@ -894,7 +1156,9 @@ struct MainWeatherView: View {
         effectPreview = true
     }
     private func selectPreview(_ selection: WeatherScene) {
-        state.scrub(to: Double(selection.previewMinute))
+        #if DEBUG || WEATHERHOOD_TESTING
+        scrub(selection.previewMinute)
+        #endif
         previewScene = selection
     }
 
@@ -1005,10 +1269,9 @@ private struct CharacterSpeechShape: Shape {
 /// Gradient stops are in home artwork coordinates, before the weekly sky is cropped.
 private struct SkyLightWash: View {
     let lighting: SkyLighting
-    let effects: WeatherEffectConfiguration
+    let muted: Bool
 
     var body: some View {
-        let muted = effects.sky == .overcast || effects.rainFactor > 0 || effects.snowRate > 0
         switch lighting {
         case .morning:
             LinearGradient(stops: [
@@ -1172,80 +1435,5 @@ private final class MainPixelSunnyScene: SKScene {
             drawRays()
         }
         positionClouds()
-    }
-}
-
-
-private struct MainHourlySprite: View {
-    let effects: WeatherEffectConfiguration
-    private var row: Int {
-        switch effects.precipitation {
-        case "rain": return 5
-        case "snow": return 6
-        case "rain_snow": return 7
-        default:
-            switch effects.sky {
-            case .sunny: return effects.solarPhase == .night ? 1 : 0
-            case .partlyCloudy: return effects.solarPhase == .night ? 3 : 2
-            case .overcast: return 4
-            case .unknown: return 8
-            }
-        }
-    }
-    var body: some View {
-        Image("WeeklyForecastSprites")
-            .resizable().interpolation(.none)
-            .frame(width: 8 * 32, height: 9 * 32)
-            .offset(x: 0, y: CGFloat(-row * 32))
-            .frame(width: 32, height: 32, alignment: .topLeading)
-            .clipped().accessibilityHidden(true)
-    }
-}
-
-private struct MainHourlyReturnIcon: Shape {
-    enum Kind { case back, arrow }
-    var kind: Kind = .back
-    func path(in rect: CGRect) -> Path {
-        let rows: [String]
-        switch kind {
-        case .arrow:
-            rows = ["00000110000", "00000111000", "00000011100", "11111111110", "11111111111", "11111111111", "11111111110", "00000011100", "00000111000", "00000110000", "00000000000"]
-        case .back:
-            rows = [
-            "00010000000",
-            "00110000000",
-            "01111111000",
-            "11111111100",
-            "01110001110",
-            "00110000110",
-            "00010000110",
-            "00000000110",
-            "00000001110",
-            "00111111100",
-            "00111111000"
-        ]
-        }
-        let unit = floor(min(rect.width, rect.height) / 11)
-        let x0 = rect.midX - unit * 5.5
-        let y0 = rect.midY - unit * 5.5
-        var path = Path()
-        for (y, row) in rows.enumerated() {
-            for (x, cell) in row.enumerated() where cell == "1" {
-                path.addRect(CGRect(x: x0 + CGFloat(x) * unit, y: y0 + CGFloat(y) * unit,
-                                    width: unit, height: unit))
-            }
-        }
-        return path
-    }
-}
-
-private struct MainHourlyReturnButtonStyle: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .frame(width: 36, height: 32)
-            .background(WeeklyPixelPanel().fill(configuration.isPressed ? WeeklyPixel.highlight : WeeklyPixel.tile))
-            .overlay(WeeklyPixelPanel().stroke(WeeklyPixel.ink, lineWidth: 2))
-            .frame(width: 44, height: 44)
-            .contentShape(Rectangle())
     }
 }

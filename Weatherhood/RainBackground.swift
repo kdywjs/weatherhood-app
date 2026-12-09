@@ -7,6 +7,7 @@ struct RainBackground: UIViewRepresentable {
     var rain: RainPreviewLevel = .moderate
     var wind: WindPreviewLevel = .light
     var effects: WeatherEffectConfiguration? = nil
+    var showsPlanetStars = true
 
     func makeUIView(context: Context) -> SKView {
         let view = SKView()
@@ -17,7 +18,7 @@ struct RainBackground: UIViewRepresentable {
         let scene = RainParticleScene(size: CGSize(width: 390, height: 844))
         scene.scaleMode = .resizeFill
         if effects == nil { scene.configure(rain: rain, wind: wind) }
-        scene.configureAtmosphere(effects)
+        scene.configureAtmosphere(effects, showsPlanetStars: showsPlanetStars)
         view.presentScene(scene)
         view.isPaused = !active
         return view
@@ -25,7 +26,7 @@ struct RainBackground: UIViewRepresentable {
 
     func updateUIView(_ view: SKView, context: Context) {
         if effects == nil { (view.scene as? RainParticleScene)?.configure(rain: rain, wind: wind) }
-        (view.scene as? RainParticleScene)?.configureAtmosphere(effects)
+        (view.scene as? RainParticleScene)?.configureAtmosphere(effects, showsPlanetStars: showsPlanetStars)
         view.isPaused = !active
     }
 
@@ -58,13 +59,20 @@ private final class RainParticleScene: SKScene {
     private var particlesConfigured = false
     private var rainLevel: RainPreviewLevel = .moderate
     private var windLevel: WindPreviewLevel = .light
-    func configureAtmosphere(_ newValue: WeatherEffectConfiguration?) {
-        guard effects != newValue else { return }
+    private var showsPlanetStars = true
+
+    func configureAtmosphere(_ newValue: WeatherEffectConfiguration?, showsPlanetStars: Bool) {
+        guard effects != newValue || self.showsPlanetStars != showsPlanetStars else { return }
+        self.showsPlanetStars = showsPlanetStars
+        let resetParticles = effects?.rain != newValue?.rain || effects?.wind != newValue?.wind
+            || effects?.precipitation != newValue?.precipitation
         effects = newValue
         if let newValue { rainLevel = newValue.rain; windLevel = newValue.wind }
-        foregroundRain.removeAllChildren()
-        spawnCredit = 0
-        layoutParticles()
+        if resetParticles {
+            foregroundRain.removeAllChildren()
+            spawnCredit = 0
+            layoutParticles()
+        }
         layoutAtmosphere()
     }
     func configure(rain: RainPreviewLevel, wind: WindPreviewLevel) {
@@ -83,15 +91,23 @@ private final class RainParticleScene: SKScene {
     override init(size: CGSize) {
         super.init(size: size)
         backgroundColor = .clear
-        let streak = SKTexture(image: UIGraphicsImageRenderer(size: CGSize(width: 8, height: 64)).image { _ in
-            for (width, alpha) in [(CGFloat(7), CGFloat(0.07)), (4, 0.15), (1.5, 0.60)] {
-                UIColor(red: 0.78, green: 0.87, blue: 0.96, alpha: alpha).setFill()
-                UIBezierPath(roundedRect: CGRect(x: (8 - width) / 2, y: 2, width: width, height: 60), cornerRadius: width / 2).fill()
-            }
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let streak = SKTexture(image: UIGraphicsImageRenderer(size: CGSize(width: 8, height: 32), format: format).image { renderer in
+            let canvas = renderer.cgContext
+            canvas.setShouldAntialias(false)
+            // A cool dark edge reads on the sky; a pale center reads on brick and night plates.
+            canvas.setFillColor(UIColor(red: 0.17, green: 0.26, blue: 0.43, alpha: 0.82).cgColor)
+            canvas.fill(CGRect(x: 0, y: 3, width: 7, height: 26))
+            canvas.fill(CGRect(x: 2, y: 0, width: 4, height: 32))
+            canvas.setFillColor(UIColor(red: 0.85, green: 0.94, blue: 1, alpha: 0.98).cgColor)
+            canvas.fill(CGRect(x: 3, y: 3, width: 4, height: 23))
+            canvas.fill(CGRect(x: 3, y: 26, width: 2, height: 4))
         })
+        streak.filteringMode = .nearest
         streakTexture = streak
-        configureRain(distantRain, texture: streak, speed: 330, scale: 0.20, alpha: 0.25)
-        configureRain(nearbyRain, texture: streak, speed: 570, scale: 0.36, alpha: 0.40)
+        configureRain(distantRain, texture: streak, speed: 330, scale: 0.68, alpha: 0.52)
+        configureRain(nearbyRain, texture: streak, speed: 570, scale: 1, alpha: 0.81)
         foregroundRain.zPosition = 2
         addChild(foregroundRain)
 
@@ -145,7 +161,10 @@ private final class RainParticleScene: SKScene {
             emitter.zPosition = depth
             addChild(emitter)
         }
-        windDust.particleTexture = streak
+        windDust.particleTexture = SKTexture(image: UIGraphicsImageRenderer(size: CGSize(width: 4, height: 60)).image { renderer in
+            UIColor.white.withAlphaComponent(0.55).setFill()
+            renderer.fill(CGRect(x: 1, y: 2, width: 2, height: 56))
+        })
         windDust.particleScale = 0.16
         windDust.particleScaleRange = 0.12
         windDust.particleAlpha = 0.18
@@ -172,6 +191,7 @@ private final class RainParticleScene: SKScene {
 
     private func configureRain(_ emitter: SKEmitterNode, texture: SKTexture, speed: CGFloat, scale: CGFloat, alpha: CGFloat) {
         emitter.particleTexture = texture
+        emitter.particleBlendMode = .alpha
         emitter.emissionAngle = -.pi / 2 - 0.12
         emitter.particleRotation = -0.12
         emitter.particleSpeed = speed
@@ -213,8 +233,9 @@ private final class RainParticleScene: SKScene {
         let end = CGPoint(x: startX + (startX - size.width / 2) * 0.48 - size.height * tan(windLevel.angle) * 0.55,
                           y: -100)
         let duration = Double.random(in: 1.05...1.65)
-        let width = CGFloat.random(in: 3...5)
-        let length = CGFloat.random(in: 50...90)
+        let profile = rainLevel.streakSize
+        let width = profile.width * CGFloat.random(in: 1.0...1.35)
+        let length = profile.height * CGFloat.random(in: 1.7...2.45)
         drop.position = start
         drop.alpha = 0
         drop.zRotation = atan2(end.x - start.x, start.y - end.y)
@@ -243,11 +264,16 @@ private final class RainParticleScene: SKScene {
             emitter.particleRotation = -windLevel.angle
             emitter.position = CGPoint(x: size.width / 2 + drift / 2, y: size.height + 32)
             emitter.particlePositionRange = CGVector(dx: size.width + drift + 64, dy: 0)
+            emitter.particleSize = rainLevel.streakSize
             emitter.particleLifetime = (size.height + 80) / (emitter.particleSpeed * 0.95 * cos(windLevel.angle))
             emitter.particleBirthRate = rate * rainLevel.density * rainFactor * min(2, size.width / 390)
             if emitter === distantRain { baseDistantRate = emitter.particleBirthRate }
             else { baseNearbyRate = emitter.particleBirthRate }
             emitter.resetSimulation()
+            if emitter.particleBirthRate > 0 {
+                // A direct timeline seek should already show rain at street level in its first frame.
+                emitter.advanceSimulationTime(TimeInterval(emitter.particleLifetime))
+            }
         }
         ripples.position = CGPoint(x: size.width / 2, y: size.height * 0.12)
         ripples.particlePositionRange = CGVector(dx: size.width, dy: size.height * 0.15)
@@ -280,7 +306,7 @@ private final class RainParticleScene: SKScene {
 
     private func layoutStars() {
         stars.removeAllChildren()
-        guard let effect = effects, effect.starCount > 0 else { return }
+        guard showsPlanetStars, let effect = effects, effect.starCount > 0 else { return }
         let mask = PlanetSkyMask(asset: effect.backgroundAsset)
         // A deterministic distribution keeps stars in place during weather refreshes.
         for index in 0..<256 {

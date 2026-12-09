@@ -313,7 +313,7 @@ extension View {
 }
 
 // Rows in the 32 px atlas, each containing eight consecutive animation frames.
-private enum WeeklyForecastSprite: Int {
+enum WeeklyForecastSprite: Int {
     case sun, moon, sunCloud, moonCloud, overcast, rain, snow, sleet, missing
 
     init(_ effects: WeatherEffectConfiguration?) {

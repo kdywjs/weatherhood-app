@@ -4,13 +4,21 @@ struct ContentView: View {
     var launchPermissionsResolved = true
     @StateObject private var live = LiveWeatherStore()
     @State private var showsProfile = false
+    @AppStorage("home.background") private var storedBackgroundID = HomeBackground.cornerShop.rawValue
     @State private var showsRegionManagement = false
-    @State private var weather = MainWeatherState()
-    @State private var profileWeather: (scene: WeatherScene, temperature: Int?, preview: Bool, asset: String)?
+    @State private var profileWeather: ProfileWeather?
+
+    private var homeBackground: HomeBackground {
+        HomeBackground.restored(from: storedBackgroundID)
+    }
+
+    private var backgroundSelection: Binding<HomeBackground> {
+        Binding(get: { homeBackground }, set: { storedBackgroundID = $0.rawValue })
+    }
 
     var body: some View {
         NavigationStack {
-            MainWeatherView(state: $weather, onProfile: openProfile, live: live,
+            MainWeatherView(onProfile: openProfile, live: live, homeBackground: homeBackground,
                             onManageRegions: { showsRegionManagement = true },
                             regionManagementPresented: showsRegionManagement,
                             launchPermissionsResolved: launchPermissionsResolved)
@@ -18,15 +26,16 @@ struct ContentView: View {
             .navigationDestination(isPresented: $showsProfile) {
                     ProfileView(
                         onManageRegions: { showsRegionManagement = true },
-                        scene: profileWeather?.scene ?? WeatherScene.forecast(weather.selectedForecast.condition, minute: weather.minute),
-                        temperature: profileWeather?.temperature,
-                        backgroundAsset: profileWeather?.asset ?? "PixelPlanetDayOvercast",
-                        weatherCaption: profileWeather?.preview == true ? "디자인 미리보기" : "선택한 지역 · 선택 시각의 날씨"
+                        homeBackground: backgroundSelection,
+                        weather: profileWeather ?? ProfileWeather(scene: .cloudy)
                     )
             }
         }
-        .sheet(isPresented: $showsRegionManagement) { SavedRegionManagementView(api: live.api) }
+        .sheet(isPresented: $showsRegionManagement) { SavedRegionManagementView(live: live) }
         .tint(.accentColor)
+        .onAppear {
+            if storedBackgroundID != homeBackground.rawValue { storedBackgroundID = homeBackground.rawValue }
+        }
         #if DEBUG
         .task {
             if ProcessInfo.processInfo.arguments.contains("--profile-preview") || ProcessInfo.processInfo.environment["WEATHERHOOD_PREVIEW_PROFILE"] == "1" {
@@ -37,11 +46,20 @@ struct ContentView: View {
         #endif
     }
 
-    private func openProfile(scene: WeatherScene, temperature: Int?, preview: Bool, asset: String) {
-        weather.pause()
-        profileWeather = (scene, temperature, preview, asset)
+    private func openProfile(_ snapshot: ProfileWeather) {
+        profileWeather = snapshot
         showsProfile = true
     }
+}
+
+/// Keeps the time and weather from home while the user changes the backdrop in their profile.
+struct ProfileWeather {
+    let scene: WeatherScene
+    var temperature: Int?
+    var isPreview = false
+    var lighting: SkyLighting = .daylight
+    var effects = WeatherEffectConfiguration()
+    var sunnySky = false
 }
 
 private enum ProfilePalette {
@@ -55,16 +73,15 @@ private enum ProfilePalette {
 
 private struct ProfileView: View {
     let onManageRegions: () -> Void
-    let scene: WeatherScene
-    let temperature: Int?
-    let backgroundAsset: String
-    let weatherCaption: String
+    @Binding var homeBackground: HomeBackground
+    let weather: ProfileWeather
     @AppStorage("profile.nickname") private var nickname = ""
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.openURL) private var openURL
     @Environment(\.scenePhase) private var scenePhase
     @State private var session = WeatherSession.current()
     @State private var showsWeatherAlerts = false
+    @State private var showsBackgroundPicker = false
     @State private var showsAccountLogin = false
     @State private var openAccountAfterLogin = false
     @State private var showsAccount = false
@@ -145,10 +162,17 @@ private struct ProfileView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.visible, for: .navigationBar)
         .toolbarBackground(.hidden, for: .navigationBar)
-        .toolbarColorScheme(scene.isDark ? .dark : .light, for: .navigationBar)
+        .toolbarColorScheme(weather.scene.isDark ? .dark : .light, for: .navigationBar)
         .tint(ProfilePalette.ink)
         .background(MinimalBackButton(disablesSwipeBack: true))
-        .onAppear { session = WeatherSession.current() }
+        .onAppear {
+            session = WeatherSession.current()
+            #if DEBUG
+            if ProcessInfo.processInfo.environment["WEATHERHOOD_PREVIEW_BACKGROUNDS"] == "1" {
+                showsBackgroundPicker = true
+            }
+            #endif
+        }
         .onReceive(NotificationCenter.default.publisher(for: .weatherSessionChanged)) { _ in session = WeatherSession.current() }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active { session = WeatherSession.current() }
@@ -160,6 +184,7 @@ private struct ProfileView: View {
             session = WeatherSession.current()
         }
         .sheet(isPresented: $showsWeatherAlerts) { WeatherAlertSettings() }
+        .sheet(isPresented: $showsBackgroundPicker) { HomeBackgroundPicker(selection: $homeBackground) }
         .navigationDestination(isPresented: $showsAccount) { AccountPrototypeView() }
         .sheet(isPresented: $showsAccountLogin, onDismiss: {
             if openAccountAfterLogin {
@@ -185,14 +210,13 @@ private struct ProfileView: View {
     }
 
     private var weatherCover: some View {
-        GeometryReader { geometry in
-            PlanetBackground(asset: backgroundAsset)
-                .frame(width: geometry.size.width, height: geometry.size.height, alignment: .top)
-                .clipped()
-                .accessibilityLabel("\(scene.title), \(WeatherClock.temperature(temperature.map(Double.init))). \(weatherCaption)")
-        }
-        .frame(height: 210)
-        .accessibilityElement(children: .combine)
+        let asset = homeBackground.artwork(for: weather.lighting, effects: weather.effects, sunnySky: weather.sunnySky)
+        let caption = weather.isPreview ? "디자인 미리보기" : "선택한 지역 · 선택 시각의 날씨"
+        return PlanetBackground(asset: asset)
+            .frame(height: 210)
+            .accessibilityHidden(false)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("\(homeBackground.title), \(weather.scene.title), \(WeatherClock.temperature(weather.temperature.map(Double.init))). \(caption)")
     }
 
     private var profileHeader: some View {
@@ -222,13 +246,13 @@ private struct ProfileView: View {
         }
     }
     private var avatarBanner: some View {
-        Button { inform("아바타 꾸미기는 준비 중이에요.") } label: {
+        Button { showsBackgroundPicker = true } label: {
             HStack(spacing: 8) {
                 VStack(alignment: .leading, spacing: 8) {
-                    Text("아바타 꾸미기")
+                    Text("캐릭터 꾸미기")
                         .font(WeatherhoodTypography.font(.title2, weight: .bold))
                         .foregroundStyle(Color(red: 52 / 255, green: 30 / 255, blue: 112 / 255))
-                    Text("나만의 웨더후드를 꾸며보세요")
+                    Text("홈 배경 바꾸기")
                         .font(WeatherhoodTypography.font(.footnote))
                         .foregroundStyle(ProfilePalette.muted)
                 }.frame(maxWidth: .infinity, alignment: .leading)
@@ -243,6 +267,7 @@ private struct ProfileView: View {
             .padding(.leading, 20).padding(.trailing, 8)
             .frame(maxWidth: .infinity, minHeight: 112, alignment: .leading)
             .pixelPanel(fill: PixelPalette.lavender.opacity(0.5))
+            .contentShape(Rectangle())
         }.buttonStyle(.plain)
     }
     @MainActor private func logOut() async {
@@ -373,4 +398,127 @@ private struct MinimalBackButton: UIViewControllerRepresentable {
     let _ = WeatherhoodTypography.registerFonts()
     ContentView()
         .font(WeatherhoodTypography.font())
+}
+
+
+private struct HomeBackgroundPicker: View {
+    @Binding var selection: HomeBackground
+    @Environment(\.dismiss) private var dismiss
+    @State private var draft: HomeBackground
+    @State private var isFinishing = false
+
+    init(selection: Binding<HomeBackground>) {
+        _selection = selection
+        _draft = State(initialValue: selection.wrappedValue)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            HStack {
+                Text("캐릭터 꾸미기")
+                    .font(WeatherhoodTypography.font(.title2, weight: .bold, family: .weeklyPixel))
+                    .accessibilityAddTraits(.isHeader)
+                Spacer()
+                Button {
+                    finish()
+                } label: {
+                    PixelIcon(name: "xmark", size: 18)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("배경 선택 취소")
+                .accessibilityIdentifier("home-background-cancel")
+            }
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    Text("홈 배경")
+                        .font(WeatherhoodTypography.font(.headline, weight: .bold, family: .weeklyPixel))
+                        .accessibilityAddTraits(.isHeader)
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 144), spacing: 12)], spacing: 12) {
+                        ForEach(HomeBackground.selectable) { background in
+                            backgroundCard(background)
+                        }
+                    }
+                    .background {
+                        // Give taps in the gutter a direct target so iOS won't pick a nearby button.
+                        Color.clear.contentShape(Rectangle())
+                            .onTapGesture {}
+                            .accessibilityHidden(true)
+                    }
+                }
+            }
+            Button {
+                finish(applying: draft)
+            } label: {
+                Text("확인")
+                    .font(WeatherhoodTypography.font(.headline, weight: .bold, family: .weeklyPixel))
+                    .frame(maxWidth: .infinity, minHeight: 48)
+                    .pixelPanel(fill: PixelPalette.lavender)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(BackgroundCardButtonStyle())
+            .accessibilityIdentifier("home-background-confirm")
+        }
+        .disabled(isFinishing)
+        .padding(20)
+        .background(PixelPalette.cream.ignoresSafeArea())
+        .foregroundStyle(PixelPalette.ink)
+    }
+
+    private func finish(applying background: HomeBackground? = nil) {
+        guard !isFinishing else { return }
+        isFinishing = true
+        if let background, background != selection { selection = background }
+        dismiss()
+    }
+
+    private func backgroundCard(_ background: HomeBackground) -> some View {
+        let selected = draft == background
+        return Button {
+            draft = background
+        } label: {
+            VStack(alignment: .leading, spacing: 8) {
+                Color.clear
+                    .frame(height: 142)
+                    .frame(maxWidth: .infinity)
+                    .overlay {
+                        Image(background.thumbnail)
+                            .resizable()
+                            .interpolation(.none)
+                            .scaledToFill()
+                            .allowsHitTesting(false)
+                    }
+                    .clipped()
+                    .accessibilityHidden(true)
+                HStack {
+                    Text(background.title)
+                        .font(WeatherhoodTypography.font(.footnote, weight: .bold, family: .weeklyPixel))
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 4)
+                    PixelIcon(name: "checkmark", size: 14)
+                        .opacity(selected ? 1 : 0)
+                        .accessibilityHidden(true)
+                }
+            }
+            .padding(8)
+            .pixelPanel(fill: selected ? PixelPalette.lavender : PixelPalette.cream)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(BackgroundCardButtonStyle())
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .accessibilityIdentifier("home-background-\(background.id)")
+    }
+}
+
+private struct BackgroundCardButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label.overlay {
+            if configuration.isPressed {
+                PixelPanel().stroke(PixelPalette.violet, lineWidth: 3)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
+        }
+    }
 }
