@@ -229,6 +229,7 @@ struct StreetWeatherScene<Actor: View>: View {
     let npc: StreetNPC
     let signals: ShopSignals
     let still: Bool
+    let page: Double
     let artwork: String
     let viewport: CGSize
     let plateHeight: CGFloat
@@ -242,6 +243,10 @@ struct StreetWeatherScene<Actor: View>: View {
     @State private var visit: CornerShopVisit?
     @State private var visitStart: Date?
     @State private var settled = Date()
+    @State private var follow = StreetPageFollow()
+    @State private var departureOffset: CGFloat = 0
+    @State private var leftHomeAt: TimeInterval = 0
+    @State private var restingOnWeekly = false
 
     private struct Input: Equatable {
         let items: [WardrobeItem]
@@ -249,13 +254,45 @@ struct StreetWeatherScene<Actor: View>: View {
         let still: Bool
     }
     var body: some View {
-        TimelineView(.animation(minimumInterval: visit == nil ? 1 / 12 : 1 / 24, paused: still)) { tick in
+        let chasing = follow.target != 0 || Date.timeIntervalSinceReferenceDate < follow.arrival + 1.2
+        let paused = still || restingOnWeekly || (follow.target == 1 && !follow.arrival.isFinite)
+        TimelineView(.animation(minimumInterval: (chasing || visit != nil) ? 1 / 30 : 1 / 12, paused: paused)) { tick in
             stage(at: tick.date)
+        }
+        .onChange(of: page, initial: true) { _, goal in
+            let now = Date()
+            let time = now.timeIntervalSinceReferenceDate
+            if follow.target == 0, follow.position(at: time) == 0, goal > 0 {
+                leftHomeAt = time
+                let active = worn ?? npc
+                let pose = active.pose(elapsed: max(0, now.timeIntervalSince(settled)), reducedMotion: still)
+                departureOffset = CGFloat(pose.offsetPixels) * height / 36
+                if let current = visit, let start = visitStart {
+                    let sample = current.sample(elapsed: now.timeIntervalSince(start)).0
+                    departureOffset = (sample.place.x - landmarks.pavement.x) * viewport.width
+                    worn = destination ?? npc
+                    visit = nil
+                    visitStart = nil
+                }
+            }
+            restingOnWeekly = false
+            follow.follow(goal, at: time, still: still)
+            if goal == 0, follow.arrival.isFinite {
+                settled = Date(timeIntervalSinceReferenceDate: follow.arrival + 1.2)
+            }
+        }
+        .task(id: follow.arrival) {
+            guard follow.target == 1, follow.arrival.isFinite else { return }
+            do {
+                try await Task.sleep(for: .seconds(max(0, follow.arrival + 1.2 - Date.timeIntervalSinceReferenceDate)))
+            } catch { return }
+            if follow.target == 1 { restingOnWeekly = true }
         }
         .onChange(of: Input(items: npc.items, signals: signals, still: still), initial: true) { before, after in
             let now = Date()
             latest = npc
             latestSignals = after.signals.continuous(since: before.signals)
+            if still { follow.follow(page, at: now.timeIntervalSinceReferenceDate, still: true) }
             if still || worn == nil {
                 worn = npc
                 visit = nil
@@ -298,6 +335,7 @@ struct StreetWeatherScene<Actor: View>: View {
     }
 
     private func beginIfNeeded(to npc: StreetNPC, signals: ShopSignals, at now: Date) {
+        guard page == 0, Date.timeIntervalSinceReferenceDate >= follow.arrival else { self.worn = npc; return }
         guard let worn, viewport.width > 0, height > 0, plateHeight > 0 else { self.worn = npc; return }
         let pose = worn.pose(elapsed: max(0, now.timeIntervalSince(settled)))
         let origin = ShopLocation(x: landmarks.pavement.x + Double(pose.offsetPixels) * height / 36 / viewport.width,
@@ -314,7 +352,11 @@ struct StreetWeatherScene<Actor: View>: View {
     }
 
     @ViewBuilder private func stage(at date: Date) -> some View {
-        if let visit, let start = visitStart {
+        let time = date.timeIntervalSinceReferenceDate
+        let progress = follow.position(at: time)
+        if follow.target > 0 || progress > 0 || time < follow.arrival + 1.2 {
+            followingActor(progress: progress, time: time)
+        } else if let visit, let start = visitStart {
             let (frame, pose) = visit.sample(elapsed: date.timeIntervalSince(start))
             let actorSize = height * frame.scale
             let items = visit.items(at: frame)
@@ -352,6 +394,30 @@ struct StreetWeatherScene<Actor: View>: View {
                               y: plateHeight * landmarks.pavement.feet - topInset - height / 2)
             }
         }
+    }
+
+    private func followingActor(progress: Double, time: TimeInterval) -> some View {
+        let active = worn ?? npc
+        let jogging = !still && follow.isJogging(at: time)
+        let pixel = max(height / 36, 1)
+        let homeX = viewport.width * landmarks.pavement.x
+        // Return to the center of the home pavement so the ordinary idle animation can continue there.
+        let homeOffset = departureOffset * max(0, 1 - (time - leftHomeAt) / 0.7)
+        let weeklyX = viewport.width * 1.54
+        let x = (homeX + homeOffset) * (1 - progress) + weeklyX * progress
+        let homeFeet = plateHeight * landmarks.pavement.feet - topInset
+        let feet = homeFeet * (1 - progress) + (viewport.height - 9) * progress
+        let stride = Int(abs(x / pixel / 3.5))
+        let walk = follow.facesLeft ? 3 - stride % 4 : stride % 4
+        let pose = StreetNPCPose(forwardLean: jogging ? (follow.facesLeft ? -0.13 : 0.13) : 0,
+                                 breathing: still ? 0 : follow.breathing(at: time),
+                                 offsetPixels: 0, facesLeft: jogging && follow.facesLeft, front: !jogging,
+                                 walkFrame: jogging ? walk : nil, turning: false, blinking: false, handLift: 0,
+                                 gesture: jogging ? "stroll" : "rest", bobPixels: jogging && walk % 2 == 1 ? -1 : 0,
+                                 subject: "weather", category: .weather, actionID: 0)
+        return actor(height, active.items, pose)
+            .frame(width: height, height: height)
+            .position(x: x, y: feet - height / 2)
     }
 
     /// A staggered, two-pixel edge passes over the sprite, clothing and carried prop together.

@@ -82,6 +82,12 @@ struct CornerShopChecks {
                 precondition(plate.width > 0 && plate.height == 720)
                 precondition(plate.width == mask.width && plate.height == mask.height)
                 checkSkyMask(mask)
+                let right = try catalogImage(name + "Extension")
+                let rightMask = try catalogImage(name + "ExtensionSkyMask")
+                for (left, extensionImage) in [(plate, right), (mask, rightMask)] {
+                    precondition(left.width == extensionImage.width && left.height == extensionImage.height, name)
+                }
+                checkSkyMask(rightMask)
             }
             checkScene(landmarks, dry: dry, wet: rainy, cold: cold)
 

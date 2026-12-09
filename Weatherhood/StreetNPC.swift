@@ -4,7 +4,48 @@ enum StreetActionCategory: CaseIterable {
     case clothing, accessory, weather
 }
 
+/// A delayed chase in page widths. Retarget from the position already reached when a drag reverses.
+struct StreetPageFollow {
+    private(set) var target = 0.0
+    private var origin = 0.0
+    private var departure = -Double.infinity
+    private let speed = 0.96
+    var arrival: TimeInterval { departure + abs(target - origin) / speed }
+    var facesLeft: Bool { target < origin }
+
+    func position(at time: TimeInterval) -> Double {
+        let travelled = min(abs(target - origin), max(0, time - departure) * speed)
+        return origin + (facesLeft ? -travelled : travelled)
+    }
+
+    mutating func follow(_ page: Double, at time: TimeInterval, still: Bool) {
+        let goal = min(1, max(0, page))
+        if still {
+            origin = goal
+            target = goal
+            departure = -Double.infinity
+        } else if target != goal {
+            let current = position(at: time)
+            // A continuous drag keeps its first reaction beat. A jog in progress turns immediately.
+            let start = time > arrival + 0.12 ? time + 0.13 : max(time, departure)
+            origin = current
+            target = goal
+            departure = start
+        }
+    }
+
+    func isJogging(at time: TimeInterval) -> Bool { time >= departure && time < arrival }
+
+    func breathing(at time: TimeInterval) -> Double {
+        let seconds = time - arrival
+        guard seconds >= 0, seconds < 1.2 else { return 0 }
+        return (1 - cos(seconds * .pi / 0.3)) / 2 * (1 - seconds / 1.2)
+    }
+}
+
 struct StreetNPCPose {
+    var forwardLean = 0.0
+    var breathing = 0.0
     var reachTarget: CGPoint? = nil
     let offsetPixels: Int
     let facesLeft: Bool

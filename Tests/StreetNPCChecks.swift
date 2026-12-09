@@ -7,6 +7,20 @@ import SwiftUI
 @main
 struct StreetNPCChecks {
     @MainActor static func main() throws {
+        var chase = StreetPageFollow()
+        chase.follow(0.1, at: 10, still: false)
+        chase.follow(1, at: 10.04, still: false)
+        precondition(chase.position(at: 10.12) == 0)
+        let middle = chase.position(at: 10.55)
+        precondition(middle > 0 && middle < 1 && chase.isJogging(at: 10.55))
+        chase.follow(0, at: 10.55, still: false)
+        precondition(chase.facesLeft && chase.position(at: 10.55) == middle)
+        precondition(chase.position(at: 10.65) < middle)
+        precondition(chase.position(at: chase.arrival + 0.1) == 0)
+        precondition(chase.breathing(at: chase.arrival + 0.3) > 0 && chase.breathing(at: chase.arrival + 1.3) == 0)
+        chase.follow(1, at: 20, still: true)
+        precondition(chase.position(at: 20) == 1 && !chase.isJogging(at: 20) && chase.breathing(at: 20) == 0)
+
         try checkBodyFrames()
         try checkArt()
         checkUmbrellaDepth()

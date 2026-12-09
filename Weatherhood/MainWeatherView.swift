@@ -25,8 +25,8 @@ struct MainWeatherView: View {
     @State private var previewHeldFamily: Int?
     @State private var previewSolarPhase: SolarPhase = .day
     @State private var showsWeekly = false
-    @GestureState(resetTransaction: Transaction(animation: .easeInOut(duration: 0.2)))
-    private var switcherDrag: CGFloat = 0
+    @State private var weeklyProgress: CGFloat = 0
+    @GestureState private var pageGestureActive = false
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -127,11 +127,6 @@ struct MainWeatherView: View {
                                WeatherEffectConfiguration(skyCode: $0.sky, precipitationType: $0.precipitationType)
                            })
     }
-    // The thumb and forecast share a normalized position, regardless of screen width.
-    private var weeklyProgress: CGFloat {
-        min(1, max(0, (showsWeekly ? 1 : 0) + switcherDrag))
-    }
-
     private var usesStackedHeader: Bool { typeSize >= .xxLarge }
     private var headerHeight: CGFloat { usesStackedHeader ? 100 : 52 }
 
@@ -146,22 +141,39 @@ struct MainWeatherView: View {
                 }
             }
             .frame(width: geometry.size.width, height: height, alignment: .top)
-            .overlay {
-                if !showsWeekly && (homeBackground != .planet || typeSize.isAccessibilitySize) {
-                    streetCharacter(in: geometry)
-                }
-            }
             .allowsHitTesting(!showsWeekly)
             .accessibilityHidden(showsWeekly)
+            .overlay {
+                if homeBackground != .planet || typeSize.isAccessibilitySize {
+                    streetCharacter(in: geometry)
+                        .offset(x: -weeklyProgress * geometry.size.width)
+                        .allowsHitTesting(!showsWeekly)
+                        .accessibilityHidden(showsWeekly)
+                }
+            }
+            .contentShape(Rectangle())
+            .simultaneousGesture(streetSwipe(width: geometry.size.width))
             .overlay(alignment: .top) {
                 WeatherInfoView(live: live, presentation: weeklyPresentation, isPresented: showsWeekly,
-                                chooseRegion: openRegionPicker, close: closeWeekly)
+                                chooseRegion: openRegionPicker, dragBack: { fraction in
+                                    if !reduceMotion { weeklyProgress = 1 - min(1, max(0, fraction)) }
+                                }, cancelDrag: { setWeekly(showsWeekly) }, close: closeWeekly)
                     .padding(.top, headerHeight + 12)
+                    .padding(.bottom, weeklySidewalkHeight(in: geometry))
                     .offset(x: geometry.size.width * (1 - weeklyProgress))
-                    .allowsHitTesting(showsWeekly && switcherDrag == 0)
+                    .allowsHitTesting(showsWeekly)
                     .accessibilityHidden(!showsWeekly)
             }
             .clipped()
+            .overlay(alignment: .bottom) {
+                if showsWeekly {
+                    Color.clear
+                        .frame(height: weeklySidewalkHeight(in: geometry))
+                        .contentShape(Rectangle())
+                        .gesture(streetSwipe(width: geometry.size.width))
+                        .accessibilityHidden(true)
+                }
+            }
             .overlay(alignment: .top) {
                 header.padding(.horizontal, 24)
             }
@@ -222,25 +234,17 @@ struct MainWeatherView: View {
             GeometryReader { backgroundGeometry in
                 let fullHeight = backgroundGeometry.size.height
                 let fittedHeight = streetPlateHeight(fullHeight: fullHeight, origin: backgroundGeometry.frame(in: .global).minY)
-                ZStack(alignment: .top) {
-                    if fittedHeight < fullHeight {
-                        extendedPavement(fullHeight: fullHeight, streetHeight: fittedHeight)
+                HStack(spacing: 0) {
+                    panoramaPlate(extensionSide: false, fullHeight: fullHeight, plateHeight: fittedHeight)
+                        .frame(width: backgroundGeometry.size.width)
+                    if homeBackground.sceneLandmarks != nil {
+                        panoramaPlate(extensionSide: true, fullHeight: fullHeight, plateHeight: fittedHeight)
+                            .frame(width: backgroundGeometry.size.width)
                     }
-                    // Wet pavement, animated details, doors and the actor use the same plate height.
-                    streetOrPlanetPlate
-                        .overlay {
-                            if homeBackground != .planet && displayedEffects.rainFactor > 0 {
-                                WetStreetReflection(asset: backgroundAsset)
-                            }
-                            if homeBackground == .cornerShop && !reduceMotion {
-                                CornerShopDetails(asset: backgroundAsset, active: scenePhase == .active,
-                                                  windy: displayedEffects.wind != .calm)
-                            }
-                        }
-                        .frame(width: backgroundGeometry.size.width, height: fittedHeight)
-                        .clipped()
                 }
-                    .frame(width: backgroundGeometry.size.width, height: fullHeight, alignment: .top)
+                .fixedSize(horizontal: true, vertical: false)
+                .offset(x: homeBackground.sceneLandmarks == nil ? 0 : -backgroundGeometry.size.width * weeklyProgress)
+                .frame(width: backgroundGeometry.size.width, height: fullHeight, alignment: .leading)
                     .overlay { solarWash }
                     .clipped()
                     .overlay {
@@ -278,7 +282,7 @@ struct MainWeatherView: View {
 
     // A new selection restarts the dwell time. Leaving the home or holding the rail cancels it.
     private var autoplaySelection: Date? {
-        guard launchPermissionsResolved, scenePhase == .active, !showsWeekly, !profilePresented,
+        guard launchPermissionsResolved, scenePhase == .active, !showsWeekly, weeklyProgress == 0, !profilePresented,
               !showsRegionSearch, !regionManagementPresented, !showsDeveloperSettings,
               !effectPreview, !reduceMotion, !voiceOver, !isScrubbing, notice == nil,
               live.today != nil, playback.selection < playback.end else { return nil }
@@ -313,6 +317,9 @@ struct MainWeatherView: View {
             resetToNow()
             resetCharacterSpeech()
             rebuildWindow(today: live.today, tomorrow: live.tomorrow)
+        }
+        .onChange(of: pageGestureActive) { _, active in
+            if !active, weeklyProgress != (showsWeekly ? 1 : 0) { setWeekly(showsWeekly) }
         }
         .onChange(of: showsWeekly) { _, _ in characterSpeech = nil }
         .task(id: startupSpeechReady) {
@@ -542,7 +549,6 @@ struct MainWeatherView: View {
         .frame(height: summaryHeight)
         .padding(.top, headerHeight)
         .opacity(1 - weeklyProgress)
-        .simultaneousGesture(openWeeklyGesture)
         .accessibilityAction(named: "주간 날씨 보기", openWeekly)
     }
 
@@ -577,18 +583,16 @@ struct MainWeatherView: View {
             }
             .contentShape(Rectangle())
             .gesture(DragGesture(minimumDistance: 0)
-                .updating($switcherDrag) { value, translation, transaction in
-                    transaction.animation = nil
-                    translation = value.translation.width / max(1, segment)
+                .updating($pageGestureActive) { _, active, _ in active = true }
+                .onChanged { value in
+                    updatePageDrag(value.translation.width / max(1, segment))
                 }
                 .onEnded { value in
                     let isTap = abs(value.translation.width) < 4 && abs(value.translation.height) < 4
                     let target = isTap
                         ? value.location.x > geometry.size.width / 2
                         : (showsWeekly ? segment : 0) + value.predictedEndTranslation.width > segment / 2
-                    if target != showsWeekly {
-                        if target { openWeekly() } else { closeWeekly() }
-                    }
+                    setWeekly(target)
                 })
         }
         .frame(height: 44)
@@ -778,15 +782,37 @@ struct MainWeatherView: View {
                          previewHeldFamily: effectPreview ? previewHeldFamily : nil)
     }
 
-    private var streetOrPlanetPlate: some View {
-        PlanetBackground(asset: backgroundAsset)
+    private func panoramaPlate(extensionSide: Bool, fullHeight: CGFloat, plateHeight: CGFloat) -> some View {
+        let asset = backgroundAsset + (extensionSide ? "Extension" : "")
+        return ZStack(alignment: .top) {
+            if plateHeight < fullHeight {
+                extendedPavement(asset: asset, fullHeight: fullHeight, streetHeight: plateHeight)
+            }
+            streetOrPlanetPlate(asset: asset, extensionSide: extensionSide)
+                .overlay {
+                    if homeBackground != .planet && displayedEffects.rainFactor > 0 {
+                        WetStreetReflection(asset: asset)
+                    }
+                    if !extensionSide && homeBackground == .cornerShop && !reduceMotion {
+                        CornerShopDetails(asset: asset, active: scenePhase == .active, windy: displayedEffects.wind != .calm)
+                    }
+                }
+                .frame(height: plateHeight)
+                .clipped()
+        }
+        .frame(height: fullHeight, alignment: .top)
+    }
+
+    private func streetOrPlanetPlate(asset: String, extensionSide: Bool) -> some View {
+        PlanetBackground(asset: asset)
             .overlay {
                 if let artwork = homeBackground.skyArtwork(for: sun.lighting, sky: displayedEffects.sky) {
                     Image(artwork)
                         .resizable()
                         .interpolation(.none)
+                        .scaleEffect(x: extensionSide ? -1 : 1, y: 1)
                         .mask {
-                            Image(backgroundAsset + "SkyMask")
+                            Image(asset + "SkyMask")
                                 .resizable()
                                 .interpolation(.none)
                         }
@@ -808,7 +834,7 @@ struct MainWeatherView: View {
     }
 
     /// Mirror the bottom of the painted road under the controls, so a taller panel never reveals a blank strip.
-    private func extendedPavement(fullHeight: CGFloat, streetHeight: CGFloat) -> some View {
+    private func extendedPavement(asset: String, fullHeight: CGFloat, streetHeight: CGFloat) -> some View {
         Canvas { ctx, size in
             let extra = fullHeight - streetHeight
             guard extra > 0, streetHeight > 0 else { return }
@@ -817,11 +843,17 @@ struct MainWeatherView: View {
             let strip = min(extra, streetHeight * 0.10)
             ctx.translateBy(x: 0, y: streetHeight)
             ctx.scaleBy(x: 1, y: -extra / strip)
-            ctx.draw(ctx.resolve(Image(backgroundAsset).interpolation(.none)),
+            ctx.draw(ctx.resolve(Image(asset).interpolation(.none)),
                      in: CGRect(x: 0, y: -streetHeight, width: size.width, height: streetHeight))
         }
         .allowsHitTesting(false)
         .accessibilityHidden(true)
+    }
+
+    private func weeklySidewalkHeight(in geometry: GeometryProxy) -> CGFloat {
+        let h = min(geometry.size.width * 0.34, geometry.size.height * 0.18)
+        let propHeadroom = h * CGFloat(StreetUmbrella.headroom) / 36
+        return min(geometry.size.height * 0.34, h + propHeadroom + 22)
     }
 
     @ViewBuilder private func streetCharacter(in geometry: GeometryProxy) -> some View {
@@ -834,8 +866,8 @@ struct MainWeatherView: View {
             let available = effectPreview ? !developerValues.slotMissing && developerValues.displayPrecipitation != "null"
                 : WeatherEffectConfiguration.normalizedPrecipitation(selectedHour?.precipitationType) != "null"
             StreetWeatherScene(landmarks: landmarks, npc: streetNPC, signals: ShopSignals(precipitation: available, temperature: temperatureValue != nil),
-                            still: reduceMotion || voiceOver || scenePhase != .active || showsWeekly || showsRegionSearch || regionManagementPresented,
-                            artwork: backgroundAsset,
+                            still: reduceMotion || voiceOver || scenePhase != .active || showsRegionSearch || regionManagementPresented,
+                            page: weeklyProgress, artwork: backgroundAsset,
                             viewport: viewport, plateHeight: plateHeight, topInset: top, height: spriteHeight(target)) {
                 height, items, pose in character(height: height, items: items, pose: pose)
             }
@@ -889,6 +921,9 @@ struct MainWeatherView: View {
                 }
                 .frame(width: height, height: height)
                 .scaleEffect(x: pose.facesLeft ? -1 : 1, y: 1)
+                .scaleEffect(x: 1, y: 1 + pose.breathing / 36, anchor: .bottom)
+                .transformEffect(CGAffineTransform(a: 1, b: 0, c: -pose.forwardLean, d: 1,
+                                                   tx: height * pose.forwardLean, ty: 0))
                 .brightness(isNight ? -0.08 : 0)
                 .offset(y: CGFloat(pose.bobPixels) * height / 36)
                 .background(alignment: .bottom) {
@@ -1059,17 +1094,30 @@ struct MainWeatherView: View {
             }
         }
         .contentShape(Rectangle())
-        .simultaneousGesture(openWeeklyGesture)
         .accessibilityAction(named: "주간 날씨 보기", openWeekly)
     }
 
-    private var openWeeklyGesture: some Gesture {
-        DragGesture(minimumDistance: 30).onEnded { value in
-            guard !showsWeekly,
-                  value.translation.width < -60,
-                  abs(value.translation.width) > abs(value.translation.height) * 1.5 else { return }
-            openWeekly()
-        }
+    private func updatePageDrag(_ translation: CGFloat) {
+        guard !reduceMotion else { return }
+        weeklyProgress = min(1, max(0, (showsWeekly ? 1 : 0) + translation))
+    }
+
+    private func streetSwipe(width: CGFloat) -> some Gesture {
+        DragGesture(minimumDistance: 12, coordinateSpace: .global)
+            .updating($pageGestureActive) { _, active, _ in active = true }
+            .onChanged { value in
+                let dx = value.translation.width
+                guard abs(dx) > abs(value.translation.height) * 1.5 else { return }
+                updatePageDrag(-dx / max(1, width))
+            }
+            .onEnded { value in
+                let dx = value.translation.width
+                if abs(dx) > 45, abs(dx) > abs(value.translation.height) * 1.5 {
+                    setWeekly(dx < 0)
+                } else {
+                    setWeekly(showsWeekly)
+                }
+            }
     }
 
     private var timeline: some View {
@@ -1108,15 +1156,15 @@ struct MainWeatherView: View {
         playback.seek(to: instant)
     }
 
-    private func openWeekly() {
-        withAnimation(.easeInOut(duration: 0.2)) {
-            showsWeekly = true
+    private func setWeekly(_ weekly: Bool) {
+        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.32)) {
+            showsWeekly = weekly
+            weeklyProgress = weekly ? 1 : 0
         }
     }
 
-    private func closeWeekly() {
-        withAnimation(.easeInOut(duration: 0.2)) { showsWeekly = false }
-    }
+    private func openWeekly() { setWeekly(true) }
+    private func closeWeekly() { setWeekly(false) }
 
     private func resetToNow() {
         effectPreview = false

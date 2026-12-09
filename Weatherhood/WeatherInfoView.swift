@@ -7,6 +7,8 @@ struct WeatherInfoView: View {
     let presentation: WeeklyPresentation
     let isPresented: Bool
     let chooseRegion: () -> Void
+    let dragBack: (CGFloat) -> Void
+    let cancelDrag: () -> Void
     let close: () -> Void
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
@@ -53,7 +55,7 @@ struct WeatherInfoView: View {
             .padding(.horizontal, 14)
             .padding(.vertical, 6)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(WeatherPanelDismissSwipe(direction: .right, close: close))
+            .background(WeatherPanelDismissSwipe(direction: .right, drag: dragBack, cancel: cancelDrag, close: close))
         }
         .scrollIndicators(.hidden)
         .foregroundStyle(WeeklyPixel.ink)
@@ -542,7 +544,7 @@ struct DailyWeatherDetail: View {
                 DailyWeatherWidgets(live: live, regionID: selection.region.id, date: day.date, close: { dismiss() })
                     .id(day.id)
             }.padding(18).padding(.top, 12)
-                .background(WeatherPanelDismissSwipe(direction: .down) { dismiss() })
+                .background(WeatherPanelDismissSwipe(direction: .down, close: { dismiss() }))
         }
         .background(WeeklyPixel.paper)
         .foregroundStyle(WeeklyPixel.ink)
@@ -650,6 +652,8 @@ private struct WeatherPanelDismissSwipe: UIViewRepresentable {
     }
 
     let direction: Direction
+    var drag: ((CGFloat) -> Void)? = nil
+    var cancel: (() -> Void)? = nil
     let close: () -> Void
 
     func makeUIView(context: Context) -> Anchor {
@@ -661,11 +665,15 @@ private struct WeatherPanelDismissSwipe: UIViewRepresentable {
     func updateUIView(_ view: Anchor, context: Context) {
         view.direction = direction
         view.close = close
+        view.drag = drag
+        view.cancel = cancel
     }
 
     static func dismantleUIView(_ view: Anchor, coordinator: ()) { view.detach() }
 
     final class Anchor: UIView, UIGestureRecognizerDelegate {
+        var drag: ((CGFloat) -> Void)?
+        var cancel: (() -> Void)?
         var direction: Direction = .right
         var close: (() -> Void)?
         private lazy var pan: UIPanGestureRecognizer = {
@@ -719,9 +727,15 @@ private struct WeatherPanelDismissSwipe: UIViewRepresentable {
         }
 
         @objc private func didPan() {
-            let distance = pan.translation(in: pan.view)
-            if pan.state == .ended, direction.matches(distance, minimum: 60) {
-                close?()
+            let distance = pan.translation(in: window)
+            switch pan.state {
+            case .began, .changed:
+                drag?(distance.x / max(1, pan.view?.bounds.width ?? 1))
+            case .ended:
+                if direction.matches(distance, minimum: 60) { close?() } else { cancel?() }
+            case .cancelled, .failed:
+                cancel?()
+            default: break
             }
         }
     }
