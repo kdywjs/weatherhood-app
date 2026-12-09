@@ -9,6 +9,7 @@ struct MainWeatherView: View {
     @ObservedObject var live: LiveWeatherStore
     var homeBackground: HomeBackground = .cornerShop
     var onManageRegions: () -> Void = {}
+    var profilePresented = false
     var regionManagementPresented = false
     var launchPermissionsResolved = true
     @State private var launchLocationRestored = false
@@ -17,6 +18,7 @@ struct MainWeatherView: View {
     @State private var regionPickerOpened = false
     @State private var showsRegionSearch = false
     @State private var playback = HomeForecastPlayback()
+    @State private var isScrubbing = false
     @State private var forecastWindow = ForecastPlaybackWindow(start: Date(), regionID: nil, today: nil, tomorrow: nil)
     @State private var didStart = false
     @State private var didShowStartupSpeech = false
@@ -274,8 +276,26 @@ struct MainWeatherView: View {
         }
     }
 
+    // A new selection restarts the dwell time. Leaving the home or holding the rail cancels it.
+    private var autoplaySelection: Date? {
+        guard launchPermissionsResolved, scenePhase == .active, !showsWeekly, !profilePresented,
+              !showsRegionSearch, !regionManagementPresented, !showsDeveloperSettings,
+              !effectPreview, !reduceMotion, !voiceOver, !isScrubbing, notice == nil,
+              live.today != nil, playback.selection < playback.end else { return nil }
+        #if DEBUG || WEATHERHOOD_TESTING
+        if showsDeveloperMenu { return nil }
+        #endif
+        return playback.selection
+    }
+
     var body: some View {
         weatherCanvas
+        .task(id: autoplaySelection) {
+            guard let selected = autoplaySelection else { return }
+            do { try await Task.sleep(for: .seconds(2)) } catch { return }
+            guard !Task.isCancelled, autoplaySelection == selected else { return }
+            playback.advanceHour()
+        }
         .onReceive(clock) { now in
             guard scenePhase == .active else { return }
             live.refreshIfNeeded(now: now)
@@ -1056,7 +1076,7 @@ struct MainWeatherView: View {
         VStack(alignment: .leading, spacing: 8) {
             ForecastPlaybackBar(window: forecastWindow, selection: playback.selection,
                                 onSeek: selectHourlyForecast,
-                                onNow: resetToNow)
+                                onNow: resetToNow, onScrubbingChanged: { isScrubbing = $0 })
             if let error = live.todayError ?? live.timelineError {
                 Text(error).font(WeatherhoodTypography.font(.subheadline))
                 Button("다시 불러오기") { live.refresh() }

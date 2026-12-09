@@ -34,6 +34,10 @@ struct HomeForecastPlayback {
         selection = min(end, max(start, Self.minuteStart(instant)))
     }
 
+    mutating func advanceHour() {
+        seek(to: selection.addingTimeInterval(3600))
+    }
+
     mutating func updateCurrentTime(_ now: Date) {
         if followsNow && Self.minuteStart(now) != start { follow(now: now) }
     }

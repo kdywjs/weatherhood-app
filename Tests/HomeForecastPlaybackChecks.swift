@@ -42,6 +42,12 @@ struct HomeForecastPlaybackChecks {
         playback.refreshWindow(now: instant("2026-12-11T08:00:04+09:00"))
         precondition(playback.start == instant("2026-12-11T08:00:00+09:00"))
         precondition(playback.followsNow && playback.selection == playback.start)
+        playback.advanceHour()
+        precondition(playback.selection == playback.start.addingTimeInterval(3600) && !playback.followsNow)
+        playback.seek(to: playback.end.addingTimeInterval(-900))
+        playback.advanceHour()
+        playback.advanceHour()
+        precondition(playback.selection == playback.end)
         print("HomeForecastPlaybackChecks passed.")
     }
 }

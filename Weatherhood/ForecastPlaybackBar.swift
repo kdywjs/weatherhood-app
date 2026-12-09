@@ -6,6 +6,8 @@ struct ForecastPlaybackBar: View {
     let selection: Date
     let onSeek: (Date) -> Void
     let onNow: () -> Void
+    let onScrubbingChanged: (Bool) -> Void
+    @GestureState private var isScrubbing = false
 
     @State private var axisWidth: CGFloat = 320
     @State private var previousSample: DragGesture.Value?
@@ -32,23 +34,22 @@ struct ForecastPlaybackBar: View {
                 markerRow(inset: inset, length: length, width: axisWidth)
             }
             timeLabels(inset: inset)
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 4) { selectedTime(singleLine: true); Spacer(minLength: 0); stepControls }
-                VStack(alignment: .leading, spacing: 0) {
-                    selectedTime(singleLine: false)
-                    HStack { Spacer(); stepControls }
-                }
+            HStack(alignment: .center, spacing: 8) {
+                selectedTime
+                Spacer(minLength: 0)
+                nowButton
             }
+            .padding(.horizontal, inset)
         }
         .padding(.horizontal, 8)
         .foregroundStyle(WeeklyPixel.ink)
     }
 
-    private func selectedTime(singleLine: Bool) -> some View {
+    private var selectedTime: some View {
         let clock = window.label(selectedInstant)
         let description = selectedEvents.joined(separator: " · ")
         return Group {
-            if singleLine || description.isEmpty {
+            if description.isEmpty {
                 Text(verbatim: selectedLabel).fixedSize()
             } else {
                 ViewThatFits(in: .horizontal) {
@@ -66,31 +67,16 @@ struct ForecastPlaybackBar: View {
         .accessibilityIdentifier("forecast-selection")
     }
 
-    @ViewBuilder private var stepControls: some View {
-        stepButton(label: "한 시간 이전", hours: -1)
-        stepButton(label: "한 시간 이후", hours: 1)
+    private var nowButton: some View {
         Button(action: onNow) {
             Text("지금").font(bold).fixedSize()
                 .padding(.horizontal, 5).padding(.vertical, 2)
                 .weeklyPixelPanel(fill: WeeklyPixel.tile)
-                .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+                .frame(minWidth: 44, minHeight: 44, alignment: .trailing).contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel("현재 시각으로 돌아가기")
         .accessibilityIdentifier("forecast-now")
-    }
-
-    private func stepButton(label: String, hours: Int) -> some View {
-        let target = window.clamped(selectedInstant.addingTimeInterval(Double(hours * 3600)))
-        return Button { onSeek(target) } label: {
-            PixelIcon(name: "chevron.right", size: 17)
-                .scaleEffect(x: hours < 0 ? -1 : 1, y: 1)
-                .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .disabled(target == selectedInstant)
-        .accessibilityLabel(label)
-        .accessibilityIdentifier(hours < 0 ? "forecast-back-hour" : "forecast-forward-hour")
     }
 
     private static let touchHeight: CGFloat = 44
@@ -116,6 +102,7 @@ struct ForecastPlaybackBar: View {
         .frame(height: Self.touchHeight)
         .contentShape(Rectangle())
         .gesture(DragGesture(minimumDistance: 0)
+            .updating($isScrubbing) { _, active, _ in active = true }
             .onChanged { updateSeek($0, inset: inset, length: length) }
             .onEnded { value in
                 updateSeek(value, inset: inset, length: length)
@@ -123,6 +110,8 @@ struct ForecastPlaybackBar: View {
                 lastSeek = nil
                 snap = nil
             })
+        .onChange(of: isScrubbing) { _, active in onScrubbingChanged(active) }
+        .onDisappear { onScrubbingChanged(false) }
         .accessibilityRepresentation {
             let offset = Binding<Double>(
                 get: { selectedInstant.timeIntervalSince(window.start) / 60 },

@@ -20,7 +20,7 @@ struct ContentView: View {
         NavigationStack {
             MainWeatherView(onProfile: openProfile, live: live, homeBackground: homeBackground,
                             onManageRegions: { showsRegionManagement = true },
-                            regionManagementPresented: showsRegionManagement,
+                            profilePresented: showsProfile, regionManagementPresented: showsRegionManagement,
                             launchPermissionsResolved: launchPermissionsResolved)
             .toolbar(.hidden, for: .navigationBar)
             .navigationDestination(isPresented: $showsProfile) {
