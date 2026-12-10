@@ -102,6 +102,14 @@ struct StreetNPCChecks {
                         let area = Array(drawing.suffix(36 * 36 * 4))
                         checkCoatMask(area, item: item, pose: WardrobePose(rawValue: pose)!)
                     }
+                    if slot == .neck {
+                        let tile = drawing.suffix(36 * 36 * 4)
+                        let crown = tile.prefix(8 * 36 * 4)
+                        let hasCap = stride(from: 3, to: crown.count, by: 4).contains {
+                            crown[crown.startIndex + $0] > 0
+                        }
+                        precondition(hasCap == (index >= 5), "Cool cowl and winter cap must be visually distinct")
+                    }
                     precondition(ink >= 3, "Invisible pose \(pose) in \(item.id)")
                 }
                 precondition(drawings.insert(drawing).inserted, "Identical six-pose pixels: \(item.id)")
@@ -147,11 +155,11 @@ struct StreetNPCChecks {
         }
         precondition(!painted.contains { $0 / 36 >= 32 + pose.bob }, "Hem overlaps the foot in \(item)")
         if item.slot == .raincoat {
-            let eyes = pose == .front ? [13,14,22,23] : (pose == .turn ? [18,19,26] : [23,24])
+            let eyes = pose == .front ? [18,19,24,25] : (pose == .turn ? [20,21,25] : [23,24])
             for x in eyes {
                 precondition(!painted.contains((11 + pose.bob) * 36 + x), "Hood covers an eye in \(pose)")
             }
-            let bill = pose == .front ? 13...22 : (pose == .turn ? 19...28 : 25...33)
+            let bill = pose == .front ? 19...31 : (pose == .turn ? 20...31 : 23...32)
             for x in bill {
                 precondition(!painted.contains((15 + pose.bob) * 36 + x), "Hood covers the bill in \(pose)")
             }
@@ -214,7 +222,7 @@ struct StreetNPCChecks {
                 context.drawLayer { layer in
                     let shaft = CGRect(x: gripX, y: 0, width: 1, height: 27 + bob)
                     layer.fill(Path(shaft), with: .color(.black))
-                    StreetUmbrella.hideBehindHead(in: layer, bodyImage: body, hood: nil, bob: bob)
+                    StreetUmbrella.hideBehindHead(in: layer, bodyImage: body, headwear: nil, bob: bob)
                 }
             }.frame(width: 36, height: 36))
             let composite = renderer.cgImage!
@@ -244,14 +252,19 @@ struct StreetNPCChecks {
                 (4.99,.puffer), (5,.jacket), (16.99,.jacket), (17,.longSleeve), (24,.tee), (34,.tee)
             ] {
                 for weather in ["none", "rain", "snow", "rain_snow"] {
-                    let npc = StreetNPC(temperature: temperature, precipitation: weather, sunnyDay: weather == "none",
+                    let overcast = seed.isMultiple(of: 3)
+                    let sunny = weather == "none" && !overcast
+                    let npc = StreetNPC(temperature: temperature, precipitation: weather, sunnyDay: sunny, overcast: overcast,
                                         windy: seed.isMultiple(of: 3), poorAir: seed.isMultiple(of: 5), seed: "qa-\(seed)")
                     let slots = npc.items.map(\.slot)
                     let held = npc.items.first { $0.slot == .held }
                     precondition(Set(slots).count == slots.count)
-                    precondition(slots.contains(.eyes) == (weather == "none"))
+                    precondition(slots.contains(.eyes) == sunny)
                     precondition(slots.contains(.lowerFace) == seed.isMultiple(of: 5))
-                    precondition(slots.contains(.neck) == (temperature < 5))
+                    let neck = npc.items.first { $0.slot == .neck }
+                    let coolClouds = overcast && expected == .jacket && weather == "none"
+                    precondition((neck != nil) == (expected == .puffer || coolClouds))
+                    if let neck { precondition((neck.index < 5) == coolClouds) }
                     precondition(slots.contains(.hands) == (temperature < 5))
                     if weather != "none" { precondition(!slots.contains(.back)) }
                     let baseSlots = slots.filter { [.tee,.longSleeve,.jacket,.puffer].contains($0) }

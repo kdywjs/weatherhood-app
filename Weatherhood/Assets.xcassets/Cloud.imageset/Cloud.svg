@@ -1,5 +1,6 @@
-<svg preserveAspectRatio="none" overflow="visible" style="display: block;" width="24" height="24" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
-<g id="&#237;&#157;&#144;&#235;&#166;&#188;">
-<path id="Vector" d="M17.5 19H9C7.70186 18.9997 6.42939 18.6384 5.32478 17.9565C4.22016 17.2746 3.32692 16.2989 2.74487 15.1386C2.16282 13.9783 1.91489 12.6789 2.02879 11.3858C2.14269 10.0927 2.61393 8.8567 3.38985 7.81598C4.16576 6.77526 5.2158 5.97079 6.4226 5.49248C7.62941 5.01418 8.94544 4.88087 10.2237 5.10746C11.5019 5.33405 12.6919 5.91161 13.6607 6.7756C14.6296 7.63959 15.3391 8.75598 15.71 10H17.5C18.6935 10 19.8381 10.4741 20.682 11.318C21.5259 12.1619 22 13.3065 22 14.5C22 15.6935 21.5259 16.8381 20.682 17.682C19.8381 18.5259 18.6935 19 17.5 19Z" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" stroke="#6A8BA8"/>
-</g>
+<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32" shape-rendering="crispEdges">
+<path fill="#302139" fill-opacity="1.000" d="M12 10h7v1h-7zM12 11h1v1h-1zM18 11h4v1h-4zM9 12h4v1h-4zM21 12h1v1h-1zM9 13h1v1h-1zM21 13h3v1h-3zM5 14h5v1h-5zM23 14h1v1h-1zM5 15h1v1h-1zM23 15h5v1h-5zM3 16h3v1h-3zM27 16h3v1h-3zM3 17h1v1h-1zM29 17h1v1h-1zM2 18h2v1h-2zM29 18h1v1h-1zM2 19h1v1h-1zM29 19h1v1h-1zM2 20h1v1h-1zM29 20h1v1h-1zM2 21h3v1h-3zM28 21h2v1h-2zM4 22h25v1h-25z"/>
+<path fill="#5376a0" fill-opacity="1.000" d="M13 11h4v1h-4zM19 12h2v1h-2zM10 13h2v1h-2zM10 14h2v1h-2zM21 14h2v1h-2zM6 15h1v1h-1zM21 15h2v1h-2zM23 16h4v1h-4zM4 17h2v1h-2zM27 17h2v1h-2zM4 18h1v1h-1zM24 18h5v1h-5zM3 19h8v1h-8zM24 19h5v1h-5zM3 20h3v1h-3zM13 20h16v1h-16zM5 21h23v1h-23z"/>
+<path fill="#b1c6d5" fill-opacity="1.000" d="M17 11h1v1h-1zM13 12h6v1h-6zM12 13h9v1h-9zM12 14h9v1h-9zM7 15h14v1h-14zM6 16h17v1h-17zM6 17h18v1h-18zM5 18h19v1h-19zM11 19h13v1h-13z"/>
+<path fill="#92c1d0" fill-opacity="1.000" d="M24 17h3v1h-3zM6 20h7v1h-7z"/>
 </svg>

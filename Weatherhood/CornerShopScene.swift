@@ -361,7 +361,7 @@ struct StreetWeatherScene<Actor: View>: View {
                                            y: localFeet.y - actorSize * (11 - CGFloat((pose.walkFrame ?? 0) % 2)) / 36)
                         shopUmbrella(umbrella, grip: grip, open: frame.spread, pose: pose,
                                      actorSize: actorSize, feet: localFeet,
-                                     raincoat: items.first { $0.slot == .raincoat })
+                                     neckwear: items.first { $0.slot == .neck })
                     }
                 }
                 .frame(width: actorSize, height: actorSize + headroom, alignment: .bottom)
@@ -451,7 +451,7 @@ struct StreetWeatherScene<Actor: View>: View {
     /// The folded canopy leaves the doorway in the hand and opens from that same grip.
     private func shopUmbrella(_ item: WardrobeItem, grip: CGPoint, open: Double,
                               pose: StreetNPCPose, actorSize: CGFloat,
-                              feet: CGPoint, raincoat: WardrobeItem?) -> some View {
+                              feet: CGPoint, neckwear: WardrobeItem?) -> some View {
         Canvas { ctx, _ in
             let front = pose.front
             let walkFrame = pose.walkFrame ?? 0
@@ -484,7 +484,7 @@ struct StreetWeatherScene<Actor: View>: View {
                 body.scaleBy(x: actorSize / 36 * mirror, y: actorSize / 36)
                 body.translateBy(x: -18, y: 0)
                 StreetUmbrella.hideBehindHead(in: body, bodyImage: Image(pose.bodyAsset).interpolation(.none),
-                                              hood: raincoat.flatMap { WardrobeCells.frame($0, pose: poseIndex) },
+                                              headwear: neckwear.flatMap { WardrobeCells.frame($0, pose: poseIndex) },
                                               bob: Int(bob))
             }
 

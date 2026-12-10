@@ -210,7 +210,7 @@ struct WeatherRegionPicker: View {
                             HStack {
                                 Text(item.headerName)
                                 Spacer()
-                                if isSelected { Image(systemName: "checkmark") }
+                                if isSelected { PixelIcon(name: "checkmark", size: 16) }
                             }
                             .frame(minHeight: 44)
                             .contentShape(Rectangle())

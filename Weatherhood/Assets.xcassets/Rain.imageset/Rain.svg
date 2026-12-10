@@ -1,8 +1,7 @@
-<svg preserveAspectRatio="none" overflow="visible" style="display: block;" width="24" height="24" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
-<g id="&#235;&#185;&#132;">
-<path id="Vector" d="M4 14.899C3.25704 14.1399 2.69657 13.2217 2.36103 12.2139C2.0255 11.2062 1.92371 10.1352 2.06336 9.0823C2.20302 8.02936 2.58046 7.022 3.16709 6.13654C3.75373 5.25107 4.53418 4.51072 5.44933 3.97155C6.36448 3.43239 7.39033 3.10855 8.44917 3.02458C9.50801 2.9406 10.5721 3.09869 11.5608 3.48686C12.5495 3.87503 13.4369 4.48311 14.1557 5.26504C14.8746 6.04696 15.4061 6.98223 15.71 8H17.5C18.4655 7.99989 19.4055 8.31032 20.181 8.88544C20.9565 9.46056 21.5265 10.2699 21.8068 11.1938C22.087 12.1177 22.0627 13.1073 21.7373 14.0164C21.412 14.9254 20.8029 15.7057 20 16.242" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" stroke="#6A8BA8"/>
-<path id="Vector_2" d="M16 14V20" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" stroke="#6A8BA8"/>
-<path id="Vector_3" d="M8 14V20" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" stroke="#6A8BA8"/>
-<path id="Vector_4" d="M12 16V22" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" stroke="#6A8BA8"/>
-</g>
+<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32" shape-rendering="crispEdges">
+<path fill="#302139" fill-opacity="1.000" d="M12 6h7v1h-7zM12 7h1v1h-1zM18 7h4v1h-4zM9 8h4v1h-4zM21 8h1v1h-1zM9 9h1v1h-1zM21 9h3v1h-3zM5 10h5v1h-5zM23 10h1v1h-1zM5 11h1v1h-1zM23 11h5v1h-5zM3 12h3v1h-3zM27 12h3v1h-3zM3 13h1v1h-1zM29 13h1v1h-1zM2 14h2v1h-2zM29 14h1v1h-1zM2 15h1v1h-1zM29 15h1v1h-1zM2 16h1v1h-1zM29 16h1v1h-1zM2 17h3v1h-3zM28 17h2v1h-2zM4 18h25v1h-25z"/>
+<path fill="#5376a0" fill-opacity="1.000" d="M13 7h4v1h-4zM19 8h2v1h-2zM10 9h2v1h-2zM10 10h2v1h-2zM21 10h2v1h-2zM6 11h1v1h-1zM21 11h2v1h-2zM23 12h4v1h-4zM4 13h2v1h-2zM27 13h2v1h-2zM4 14h1v1h-1zM24 14h5v1h-5zM3 15h8v1h-8zM24 15h5v1h-5zM3 16h3v1h-3zM13 16h16v1h-16zM5 17h23v1h-23z"/>
+<path fill="#b1c6d5" fill-opacity="1.000" d="M17 7h1v1h-1zM13 8h6v1h-6zM12 9h9v1h-9zM12 10h9v1h-9zM7 11h14v1h-14zM6 12h17v1h-17zM6 13h18v1h-18zM5 14h19v1h-19zM11 15h13v1h-13z"/>
+<path fill="#92c1d0" fill-opacity="1.000" d="M24 13h3v1h-3zM6 16h7v1h-7zM7 19h1v1h-1zM6 20h3v1h-3zM6 21h2v1h-2zM16 21h1v1h-1zM5 22h3v1h-3zM15 22h3v1h-3zM6 23h1v1h-1zM15 23h2v1h-2zM25 23h1v1h-1zM14 24h3v1h-3zM24 24h3v1h-3zM15 25h1v1h-1zM24 25h2v1h-2zM23 26h3v1h-3zM24 27h1v1h-1z"/>
+<path fill="#292944" fill-opacity="1.000" d="M5 23h1v1h-1zM4 24h3v1h-3zM14 25h1v1h-1zM13 26h3v1h-3zM23 27h1v1h-1zM22 28h3v1h-3z"/>
 </svg>

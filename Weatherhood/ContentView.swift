@@ -63,11 +63,11 @@ struct ProfileWeather {
 }
 
 private enum ProfilePalette {
-    static let violet = Color(red: 149 / 255, green: 135 / 255, blue: 239 / 255)
+    static let violet = PixelPalette.lavender
     static let background = Color.white
-    static let banner = Color(red: 241 / 255, green: 235 / 255, blue: 255 / 255)
+    static let banner = PixelPalette.cream
     static let divider = Color(red: 237 / 255, green: 235 / 255, blue: 242 / 255)
-    static let ink = Color(red: 31 / 255, green: 22 / 255, blue: 61 / 255)
+    static let ink = PixelPalette.ink
     static let muted = Color(red: 116 / 255, green: 108 / 255, blue: 139 / 255)
 }
 
@@ -227,39 +227,50 @@ private struct ProfileView: View {
             .accessibilityLabel("\(homeBackground.title), \(weather.scene.title), \(WeatherClock.temperature(weather.temperature.map(Double.init))). \(caption)")
     }
 
-    private var profileHeader: some View {
-        let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 16)) : AnyLayout(HStackLayout(alignment: .center, spacing: 16))
-        return layout {
-                Image("PixelPlanetCharacter")
-                    .resizable().interpolation(.none).scaledToFit().frame(width: 96, height: 96)
-                    .scaleEffect(1, anchor: .top)
-                    .background(ProfilePalette.banner)
-                    .clipShape(PixelPanel())
-                    .overlay(PixelPanel().stroke(PixelPalette.ink, lineWidth: 2))
-                    .offset(y: typeSize.isAccessibilitySize ? 0 : -32)
-                    .accessibilityLabel("보라색 오리너구리 프로필")
-            VStack(alignment: .leading, spacing: 0) {
-                if session == nil {
-                    AppleLoginButton(api: WeatherAPI()) { session = $0 }
-                } else {
-                    Text(nickname.isEmpty ? "내 프로필" : "\(nickname) 님").font(WeatherhoodTypography.font(.title, weight: .bold))
+    @ViewBuilder private var profileHeader: some View {
+        if session == nil {
+            VStack(alignment: .leading, spacing: 16) {
+                profileAvatar
+                    .padding(.top, typeSize.isAccessibilitySize ? 0 : -32)
+                AppleLoginButton(api: WeatherAPI()) { session = $0 }
+                    .frame(maxWidth: .infinity)
+            }
+        } else {
+            let layout = typeSize.isAccessibilitySize
+                ? AnyLayout(VStackLayout(alignment: .leading, spacing: 16))
+                : AnyLayout(HStackLayout(alignment: .center, spacing: 16))
+            layout {
+                profileAvatar.offset(y: typeSize.isAccessibilitySize ? 0 : -32)
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(nickname.isEmpty ? "내 프로필" : "\(nickname) 님")
+                        .font(WeatherhoodTypography.font(.title, weight: .bold))
                         .fixedSize(horizontal: false, vertical: true)
                     Button { draftName = nickname; editingName = true } label: {
                         Text("프로필 수정").font(WeatherhoodTypography.font(.subheadline))
                             .foregroundStyle(ProfilePalette.muted).frame(minHeight: 44)
                     }.buttonStyle(.plain)
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
+
+    private var profileAvatar: some View {
+        Image("PixelPlanetCharacter")
+            .resizable().interpolation(.none).scaledToFit().frame(width: 96, height: 96)
+            .background(ProfilePalette.banner)
+            .clipShape(PixelPanel())
+            .overlay(PixelPanel().stroke(PixelPalette.ink, lineWidth: 2))
+            .accessibilityLabel("보라색 오리 프로필")
+    }
+
     private var avatarBanner: some View {
         Button { showsBackgroundPicker = true } label: {
             HStack(spacing: 8) {
                 VStack(alignment: .leading, spacing: 8) {
                     Text("캐릭터 꾸미기")
                         .font(WeatherhoodTypography.font(.title2, weight: .bold))
-                        .foregroundStyle(Color(red: 52 / 255, green: 30 / 255, blue: 112 / 255))
+                        .foregroundStyle(PixelPalette.ink)
                     Text("홈 배경 바꾸기")
                         .font(WeatherhoodTypography.font(.footnote))
                         .foregroundStyle(ProfilePalette.muted)

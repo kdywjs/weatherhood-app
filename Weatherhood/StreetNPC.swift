@@ -75,7 +75,7 @@ struct StreetNPC {
     private let firstAction: Int
     private let startingDirection: Int
 
-    init(temperature: Double?, precipitation: String?, sunnyDay: Bool, windy: Bool,
+    init(temperature: Double?, precipitation: String?, sunnyDay: Bool, overcast: Bool = false, windy: Bool,
          poorAir: Bool, seed: String, previewHeldFamily: Int? = nil) {
         let precip = WeatherEffectConfiguration.normalizedPrecipitation(precipitation)
         let dry = precip == "none"
@@ -109,8 +109,11 @@ struct StreetNPC {
         if sun { equip(.eyes, .accessory, .glasses) }
         if poorAir { equip(.lowerFace, .accessory, .mask) }
         if outfit == .puffer {
-            equip(.neck, .accessory, .scarf)
+            // The first five neck tiles are light cowls. The remaining tiles include a wool hat.
+            equip(.neck, .accessory, .scarf, index: 5 + choice("neck", WardrobeSlot.neck.count - 5))
             equip(.hands, .accessory, .gloves)
+        } else if dry && overcast && outfit == .jacket {
+            equip(.neck, .accessory, .scarf, index: choice("cloud scarf", 5))
         }
         if dry && choice("bag", 3) != 0 { equip(.back, .accessory, .bag) }
 

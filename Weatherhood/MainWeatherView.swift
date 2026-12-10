@@ -464,8 +464,7 @@ struct MainWeatherView: View {
     private var developerMenu: some View {
         Group {
             if usesStackedHeader {
-                Image(systemName: "slider.horizontal.3")
-                    .font(.system(size: 19, weight: .bold))
+                PixelIcon(name: "slider.horizontal.3", size: 18)
                     .frame(width: 44, height: 44)
                     .overlay(alignment: .topTrailing) {
                         if effectPreview { Rectangle().fill(WeeklyPixel.highlight).frame(width: 5, height: 5).padding(6) }
@@ -473,7 +472,7 @@ struct MainWeatherView: View {
                     .background { mainPanelShape }
             } else {
                 HStack(spacing: 4) {
-                    Image(systemName: "slider.horizontal.3")
+                    PixelIcon(name: "slider.horizontal.3", size: 18)
                     Text("개발자 모드")
                     if effectPreview { Rectangle().fill(WeeklyPixel.highlight).frame(width: 4, height: 4) }
                 }
@@ -766,7 +765,7 @@ struct MainWeatherView: View {
             precipitation = selectedHour?.precipitationType
         }
         return StreetNPC(temperature: temperatureValue, precipitation: precipitation,
-                         sunnyDay: showsSunnySky && sun.lighting == .daylight,
+                         sunnyDay: showsSunnySky && sun.lighting == .daylight, overcast: displayedEffects.sky == .overcast,
                          windy: displayedEffects.wind == .strong, poorAir: hasPoorParticleGrade,
                          seed: "\(live.region?.id ?? "")|\(displayedDate)",
                          previewHeldFamily: effectPreview ? previewHeldFamily : nil)

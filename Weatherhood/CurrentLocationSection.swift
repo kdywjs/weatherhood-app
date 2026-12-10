@@ -191,7 +191,7 @@ struct CurrentLocationSection: View {
                         Text(title)
                         Spacer()
                         if isSelected {
-                            Image(systemName: "checkmark").accessibilityHidden(true)
+                            PixelIcon(name: "checkmark", size: 16).accessibilityHidden(true)
                         } else {
                             PixelIcon(name: "chevron.right", size: 16)
                         }

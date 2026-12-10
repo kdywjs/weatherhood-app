@@ -103,7 +103,7 @@ struct SavedRegionManagementView: View {
                                                 .disabled(index == regions.items.count - 1)
                                             Button("삭제", role: .destructive) { change(.remove(item.id)) }
                                         } label: {
-                                            Image(systemName: "ellipsis.circle").frame(minWidth: 44, minHeight: 44)
+                                            PixelIcon(name: "ellipsis.circle", size: 20).frame(minWidth: 44, minHeight: 44)
                                         }
                                         .accessibilityLabel("\(item.headerName) 관리")
                                     }

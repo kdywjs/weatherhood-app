@@ -126,16 +126,16 @@ struct StreetWristPose: Equatable {
 
 #if canImport(SwiftUI)
 extension StreetUmbrella {
-    /// Erase only the umbrella layer where opaque face, bill or hood pixels cover its shaft.
+    /// Erase only the umbrella layer where opaque face, bill or cap pixels cover its shaft.
     /// The palm and grip are below the neckline and are painted in the foreground.
-    static func hideBehindHead(in bodyCoordinates: GraphicsContext, bodyImage: Image, hood: Image?, bob: Int) {
+    static func hideBehindHead(in bodyCoordinates: GraphicsContext, bodyImage: Image, headwear: Image?, bob: Int) {
         var eraser = bodyCoordinates
         let tile = CGRect(x: 0, y: 0, width: 36, height: 36)
         eraser.clip(to: Path(CGRect(x: 0, y: 0, width: 36, height: headRows + bob)),
                     style: FillStyle(antialiased: false))
         eraser.blendMode = .destinationOut
         eraser.draw(eraser.resolve(bodyImage), in: tile)
-        if let hood { eraser.draw(eraser.resolve(hood), in: tile) }
+        if let headwear { eraser.draw(eraser.resolve(headwear), in: tile) }
     }
 }
 
@@ -212,18 +212,25 @@ struct StreetWardrobeOverlay: View {
                 func draw(_ cell: Cell) {
                     context.draw(context.resolve(cell.image), in: frame)
                 }
-                // Outerwear covers the shirt; the bag straps and scarf cross the shoulders.
-                if let outer { draw(outer) }
-                else if held != nil || gloves != nil {
-                    // An unknown temperature can leave only an umbrella. Cover the stock shirt's baked-in
-                    // palm before painting its single moving replacement. Keep the tail and shoulder edge.
-                    let shirt = Color(red: 1, green: 229.0/255, blue: 195.0/255)
-                    let hem = Color(red: 212.0/255, green: 168.0/255, blue: 151.0/255)
-                    context.fill(Path(CGRect(x: 14, y: 20 + bob, width: 10, height: 7)), with: .color(shirt))
-                    context.fill(Path(CGRect(x: 14, y: 25 + bob, width: 10, height: 1)), with: .color(hem))
+                // Tint the body's actual foot pixels so the leather boots keep each planted sole.
+                if outer?.item.slot == .raincoat {
+                    var boots = context
+                    boots.clip(to: Path(CGRect(x: 0, y: 31 + bob, width: 36, height: 5)))
+                    boots.addFilter(.colorMultiply(Color(red: 0.65, green: 0.41, blue: 0.30)))
+                    boots.draw(boots.resolve(Image(bodyAsset).interpolation(.none)), in: frame)
                 }
+                if let outer { draw(outer) }
+                let neckwear = cells.first { $0.item.slot == .neck }
                 for slot in [WardrobeSlot.back, .neck, .lowerFace, .eyes] {
-                    if let cell = cells.first(where: { $0.item.slot == slot }) { draw(cell) }
+                    guard let cell = cells.first(where: { $0.item.slot == slot }) else { continue }
+                    if slot == .eyes, neckwear != nil {
+                        // Only one scarf can occupy the neck. Keep the glasses over the winter set.
+                        var glasses = context
+                        glasses.clip(to: Path(CGRect(x: 0, y: 0, width: 36, height: 18 + bob)))
+                        glasses.draw(glasses.resolve(cell.image), in: frame)
+                    } else {
+                        draw(cell)
+                    }
                 }
                 guard outer != nil || held != nil || gloves != nil else { return }
                 let occupied = held != nil || gloves != nil
@@ -233,9 +240,9 @@ struct StreetWardrobeOverlay: View {
                 let wristY = restingArm ? 25 + bob : palmY
                 let shoulder = (pose.nearShoulderX, 21 + bob)
                 let elbow = (max(shoulder.0 + 1, wristX - 5), max(20+bob, min(26+bob,wristY+1)))
-                let fabric = sleeve.map(Self.sleeveColor) ?? Color(red: 1, green: 0.87, blue: 0.74)
-                let ink = Color(red: 0.22, green: 0.09, blue: 0.22)
-                let skin = Color(red: 0.72, green: 0.51, blue: 0.75)
+                let skin = Color(red: 171.0 / 255, green: 109.0 / 255, blue: 163.0 / 255)
+                let fabric = sleeve.map(Self.sleeveColor) ?? skin
+                let ink = Color(red: 0.16, green: 0.09, blue: 0.18)
                 let palm = (wristX, wristY)
 
                 func stroke(_ p: (Int,Int), _ q: (Int,Int), width: Int, color: Color) {
@@ -278,7 +285,7 @@ struct StreetWardrobeOverlay: View {
                             let prop = atGrip(layer)
                             prop.draw(prop.resolve(held.image), in: frame.offsetBy(dx: 0, dy: -CGFloat(StreetUmbrella.lift)))
                             StreetUmbrella.hideBehindHead(in: layer, bodyImage: Image(bodyAsset).interpolation(.none),
-                                                        hood: cells.first { $0.item.slot == .raincoat }?.image, bob: bob)
+                                                        headwear: neckwear?.image, bob: bob)
                         }
                     } else {
                         let prop = atGrip(context)
@@ -319,15 +326,16 @@ struct StreetWardrobeOverlay: View {
         .accessibilityHidden(true)
     }
 
+    // RGB triplets are exported alongside the five garment atlases, in catalog order.
+    private static let fabricColors = NSDataAsset(name: "WardrobeFabrics")?.data
+
     private static func sleeveColor(_ garment: WardrobeItem) -> Color {
-        // These are the fabric entries in build_wardrobe.py's ten curated swatches.
-        let palette = [0x86ad9c,0xce806d,0x8096bf,0xccaa69,0xae89ad,
-                       0x7295a0,0xa3a270,0xc98495,0x8988af,0xab937e]
-        let family = WardrobeSlot.allCases.firstIndex(of: garment.slot) ?? 0
-        let rgb = palette[(garment.index % 10 + garment.index / 10 * 3 + family) % palette.count]
-        return Color(red: Double((rgb >> 16) & 255)/255,
-                     green: Double((rgb >> 8) & 255)/255,
-                     blue: Double(rgb & 255)/255)
+        guard let family = WardrobeSlot.allCases.firstIndex(of: garment.slot),
+              let data = fabricColors, (0..<garment.slot.count).contains(garment.index) else { return .clear }
+        let start = (family * 100 + garment.index) * 3
+        guard start + 2 < data.count else { return .clear }
+        return Color(red: Double(data[start]) / 255, green: Double(data[start + 1]) / 255,
+                     blue: Double(data[start + 2]) / 255)
     }
 }
 #endif

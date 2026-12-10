@@ -128,9 +128,7 @@ struct WeatherInfoView: View {
                                 icon(condition, animate: offset == 0 && isPresented)
                                     .overlay(alignment: .topTrailing) {
                                         if entry?.lightningExpected == true {
-                                            Image(systemName: "bolt.fill")
-                                                .font(.caption2.bold())
-                                                .accessibilityLabel("낙뢰 예상")
+                                            PixelIcon(name: "bolt.fill", size: 12)
                                         }
                                     }
                                 Text(WeatherClock.temperature(entry?.temperatureC))
@@ -142,6 +140,7 @@ struct WeatherInfoView: View {
                         }
                         .frame(minWidth: hourWidth)
                         .accessibilityElement(children: .combine)
+                        .accessibilityValue(entry?.lightningExpected == true ? "낙뢰 예상" : "")
                         .id(offset)
                     }
                 }.padding(.horizontal, 6)
@@ -272,11 +271,11 @@ struct WeatherInfoView: View {
 }
 
 enum WeeklyPixel {
-    static let ink = Color(red: 0.16, green: 0.12, blue: 0.28)
-    static let paper = Color(red: 1.00, green: 0.98, blue: 0.91)
-    static let tile = Color(red: 0.89, green: 0.86, blue: 0.94)
-    static let highlight = Color(red: 1.00, green: 0.82, blue: 0.47)
-    static let accent = Color(red: 0.42, green: 0.30, blue: 0.64)
+    static let ink = PixelPalette.ink
+    static let paper = PixelPalette.cream
+    static let tile = Color(red: 0.90, green: 0.86, blue: 0.91)
+    static let highlight = PixelPalette.gold
+    static let accent = PixelPalette.violet
 }
 
 /// Two square steps at each corner keep the panel edges on the pixel grid.

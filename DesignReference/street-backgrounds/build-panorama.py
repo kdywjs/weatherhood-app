@@ -7,6 +7,8 @@ windows, door, roof and foundations remain registered across lighting changes.
 import json
 from pathlib import Path
 
+from build_duck_world import master, street_plate
+
 import numpy as np
 from PIL import Image, ImageDraw, ImageOps
 
@@ -41,15 +43,19 @@ PLACES = {
 
 
 def source(name):
-    folder = ASSETS / (name + ".imageset")
-    filename = json.loads((folder / "Contents.json").read_text())["images"][0]["filename"]
-    return Image.open(folder / filename)
+    return master(name, None)
 
 
 def save(name, image):
     folder = ASSETS / (name + ".imageset")
     folder.mkdir(exist_ok=True)
     filename = "mask.png" if name.endswith("Mask") else "background.png"
+    if name.endswith("Extension"):
+        image = street_plate(image)
+        # Street and annex are graded on independent half-resolution grids.
+        # Share one final column so the transition stays exact after grading.
+        home = Image.open(ASSETS / (name.removesuffix("Extension") + ".imageset") / "background.png")
+        image.paste(home.crop((home.width - 1, 0, home.width, home.height)), (0, 0))
     image.save(folder / filename, optimize=True)
     manifest = {"images": [{"filename": filename, "idiom": "universal"}], "info": {"author": "xcode", "version": 1}}
     (folder / "Contents.json").write_text(json.dumps(manifest, separators=(",", ":")) + "\n")

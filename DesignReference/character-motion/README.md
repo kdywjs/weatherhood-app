@@ -1,8 +1,14 @@
 # 캐릭터 원화와 모션
 
-## DY 홈 오리너구리
+## DY 거리의 보라색 오리
 
-DY 홈은 36×36 픽셀 오리너구리를 사용한다. 정면·옆걸음 기본 프레임은 [StreetPlatypus.pxo](StreetPlatypus.pxo)에서 편집할 수 있다. 앱에서 쓰는 일곱 자세는 `PlatypusIdle`, `PlatypusBlink`, `PlatypusTurning`, `PlatypusWalk0`~`3` 이미지 세트에 있다. 의상과 소품 도안은 `build_wardrobe.py`에서 관리한다.
+몸 원본은 [Pixelorama 프로젝트](StreetPlatypus.pxo)다. 36×36 격자에서 발, 몸, 날개, 머리를 각 레이어로 편집한다. 타임라인 순서는 기본 사선 정면, 눈 깜빡임, 돌아보기, 오른쪽 걸음 네 프레임이다. 걷는 방향이 바뀌면 앱이 몸과 착용 레이어를 함께 좌우 반전한다.
+
+Pixelorama에서 원본을 저장한 뒤 Pillow가 설치된 Python으로 아래 명령을 실행하면 일곱 PNG를 앱 에셋에 반영한다. 의상과 소품은 같은 발 기준점을 사용하는 `build_wardrobe.py`에서 관리한다.
+
+```sh
+python3 DesignReference/character-motion/export_duck_frames.py
+```
 
 ## Blender 인사 시안
 

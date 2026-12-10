@@ -19,36 +19,32 @@ struct DesignIcon: View {
     }
 }
 
-/// Figma 19:211의 장식 레이어를 원래 좌표와 크기로 보존합니다.
-/// 새 캐릭터를 적용할 때 이 컴포넌트만 교체할 수 있습니다.
 struct WeatherCharacter: View {
     var body: some View {
-        ZStack(alignment: .topLeading) {
-            layer("CharacterShadow", x: 87.78, y: 209.22, width: 109, height: 16)
-            layer("CharacterGround", x: 17.16, y: 209.88, width: 250, height: 1)
-            layer("CharacterBody", x: 97.68, y: 47.52, width: 90, height: 172)
-            layer("UmbrellaStem", x: 178.2, y: 50.82, width: 9, height: 95)
-            layer("UmbrellaCanopy", x: 136.62, y: 22.44, width: 97, height: 32)
-            layer("CharacterWeather", x: 23.1, y: 51.48, width: 239, height: 135)
-        }
-        .frame(width: 283.8, height: 242.22, alignment: .topLeading)
-        .accessibilityLabel("우산을 든 임시 캐릭터")
-    }
-
-    private func layer(_ asset: String, x: CGFloat, y: CGFloat, width: CGFloat, height: CGFloat) -> some View {
-        Image(asset)
+        Image("PlatypusIdle")
             .resizable()
-            .frame(width: width, height: height)
-            .offset(x: x, y: y)
+            .interpolation(.none)
+            #if canImport(UIKit)
+            .overlay {
+                StreetWardrobeOverlay(bodyAsset: "PlatypusIdle",
+                                     items: [WardrobeItem(slot: .raincoat, index: 0),
+                                             WardrobeItem(slot: .held, index: 30)],
+                                     front: true, walkFrame: nil, handLift: 0, gesture: "rest")
+            }
+            #endif
+            .frame(width: 172, height: 172)
+            .frame(width: 284, height: 242, alignment: .bottom)
+            .accessibilityLabel("우산을 든 보라색 오리")
     }
 }
 
 // Shared pixel styling. Typography roles are centralized in WeatherhoodTypography.
 enum PixelPalette {
-    static let ink = Color(red: 0.24, green: 0.12, blue: 0.32)
-    static let cream = Color(red: 1, green: 0.95, blue: 0.85)
-    static let lavender = Color(red: 0.78, green: 0.66, blue: 0.88)
-    static let violet = Color(red: 0.48, green: 0.32, blue: 0.65)
+    static let gold = Color(red: 0.99, green: 0.80, blue: 0.39)
+    static let ink = Color(red: 48 / 255, green: 33 / 255, blue: 57 / 255)
+    static let cream = Color(red: 1, green: 0.96, blue: 0.86)
+    static let lavender = Color(red: 0.78, green: 0.65, blue: 0.81)
+    static let violet = Color(red: 0.45, green: 0.31, blue: 0.50)
 }
 
 struct PixelPanel: Shape {
@@ -84,6 +80,15 @@ struct PixelIcon: View {
     let name: String
     var size: CGFloat = 24
     private var rows: [String] {
+        if name == "bolt.fill" {
+            return ["00001110","00011100","00111000","01111111","00011110","00011100","00110000","01100000"]
+        }
+        if name == "ellipsis.circle" {
+            return ["001111100","010000010","100000001","100000001","101010101","100000001","100000001","010000010","001111100"]
+        }
+        if name == "slider.horizontal.3" {
+            return ["001000000","111111111","001000000","000000100","111111111","000000100","000010000","111111111","000010000"]
+        }
         if name == "magnifyingglass" {
             return ["001110000","011011000","110001100","100000100","110001100",
                     "011011000","001111100","000000110","000000011"]

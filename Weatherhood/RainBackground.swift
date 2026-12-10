@@ -51,7 +51,6 @@ private final class RainParticleScene: SKScene {
     private var effects: WeatherEffectConfiguration?
     private var baseDistantRate: CGFloat = 0
     private var baseNearbyRate: CGFloat = 0
-    private var cloudTexture: SKTexture?
     private var rainFactor: CGFloat { effects?.rainFactor ?? 1 }
     private var streakTexture: SKTexture?
     private var lastFrameTime: TimeInterval?
@@ -97,10 +96,10 @@ private final class RainParticleScene: SKScene {
             let canvas = renderer.cgContext
             canvas.setShouldAntialias(false)
             // A cool dark edge reads on the sky; a pale center reads on brick and night plates.
-            canvas.setFillColor(UIColor(red: 0.17, green: 0.26, blue: 0.43, alpha: 0.82).cgColor)
+            canvas.setFillColor(UIColor(red: 0.22, green: 0.24, blue: 0.40, alpha: 0.82).cgColor)
             canvas.fill(CGRect(x: 0, y: 3, width: 7, height: 26))
             canvas.fill(CGRect(x: 2, y: 0, width: 4, height: 32))
-            canvas.setFillColor(UIColor(red: 0.85, green: 0.94, blue: 1, alpha: 0.98).cgColor)
+            canvas.setFillColor(UIColor(red: 0.72, green: 0.88, blue: 0.95, alpha: 0.98).cgColor)
             canvas.fill(CGRect(x: 3, y: 3, width: 4, height: 23))
             canvas.fill(CGRect(x: 3, y: 26, width: 2, height: 4))
         })
@@ -111,22 +110,30 @@ private final class RainParticleScene: SKScene {
         foregroundRain.zPosition = 2
         addChild(foregroundRain)
 
-        ripples.particleTexture = SKTexture(image: UIGraphicsImageRenderer(size: CGSize(width: 32, height: 12)).image { _ in
-            UIColor.white.setStroke()
-            let ring = UIBezierPath(ovalIn: CGRect(x: 2, y: 2, width: 28, height: 8))
-            ring.lineWidth = 1.5
-            ring.stroke()
+        let ripple = SKTexture(image: UIGraphicsImageRenderer(size: CGSize(width: 32, height: 12), format: format).image { renderer in
+            let canvas = renderer.cgContext
+            canvas.setShouldAntialias(false)
+            canvas.setFillColor(UIColor(red: 0.82, green: 0.92, blue: 0.94, alpha: 1).cgColor)
+            for y in [2, 8] { canvas.fill(CGRect(x: 8, y: y, width: 16, height: 2)) }
+            for x in [3, 24] {
+                for y in [4, 6] { canvas.fill(CGRect(x: x, y: y, width: 5, height: 2)) }
+            }
         })
+        ripple.filteringMode = .nearest
+        ripples.particleTexture = ripple
         ripples.particleLifetime = 0.65
         ripples.particleScale = 0.30
         ripples.particleScaleSpeed = 1.25
         ripples.particleAlpha = 0.38
         ripples.particleAlphaSpeed = -0.58
         addChild(ripples)
-        groundSpray.particleTexture = SKTexture(image: UIGraphicsImageRenderer(size: CGSize(width: 4, height: 4)).image { _ in
-            UIColor.white.setFill()
-            UIBezierPath(ovalIn: CGRect(x: 0, y: 0, width: 4, height: 4)).fill()
+        let splash = SKTexture(image: UIGraphicsImageRenderer(size: CGSize(width: 4, height: 4), format: format).image { renderer in
+            renderer.cgContext.setFillColor(UIColor.white.cgColor)
+            renderer.fill(CGRect(x: 0, y: 0, width: 2, height: 2))
+            renderer.fill(CGRect(x: 2, y: 2, width: 2, height: 2))
         })
+        splash.filteringMode = .nearest
+        groundSpray.particleTexture = splash
         groundSpray.emissionAngle = .pi / 2
         groundSpray.emissionAngleRange = .pi * 0.7
         groundSpray.particleSpeed = 42
@@ -137,10 +144,12 @@ private final class RainParticleScene: SKScene {
         groundSpray.particleAlpha = 0.4
         groundSpray.particleAlphaSpeed = -1.1
         addChild(groundSpray)
-        let flake = SKTexture(image: UIGraphicsImageRenderer(size: CGSize(width: 8, height: 8)).image { renderer in
+        let flake = SKTexture(image: UIGraphicsImageRenderer(size: CGSize(width: 8, height: 8), format: format).image { renderer in
             renderer.cgContext.setShouldAntialias(false)
             UIColor.white.withAlphaComponent(0.9).setFill()
-            renderer.cgContext.fill(CGRect(x: 1, y: 1, width: 6, height: 6))
+            renderer.cgContext.fill(CGRect(x: 3, y: 0, width: 2, height: 8))
+            renderer.cgContext.fill(CGRect(x: 0, y: 3, width: 8, height: 2))
+            renderer.cgContext.fill(CGRect(x: 2, y: 2, width: 4, height: 4))
         })
         flake.filteringMode = .nearest
         for (emitter, scale, alpha, depth) in [
@@ -172,13 +181,6 @@ private final class RainParticleScene: SKScene {
         windDust.particleRotation = .pi / 2
         windDust.particleLifetime = 2
         addChild(windDust)
-        cloudTexture = SKTexture(image: UIGraphicsImageRenderer(size: CGSize(width: 256, height: 128)).image { _ in
-            for layer in (1...16).reversed() {
-                let inset = CGFloat(16 - layer) * 3
-                UIColor.white.withAlphaComponent(0.025).setFill()
-                UIBezierPath(ovalIn: CGRect(x: inset, y: inset / 2, width: 256 - inset * 2, height: 128 - inset)).fill()
-            }
-        })
         stars.zPosition = -2
         addChild(stars)
         atmosphere.zPosition = -1
