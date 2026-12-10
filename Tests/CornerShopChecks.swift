@@ -142,12 +142,6 @@ struct CornerShopChecks {
         precondition(landmarks.doorstep != landmarks.inside)
         for viewport in [CGSize(width: 375, height: 667), CGSize(width: 402, height: 874), CGSize(width: 768, height: 1024)] {
             checkPanelClearance(landmarks, viewport: viewport)
-            let height = min(viewport.height * 0.17, viewport.width * 0.34)
-            let fitted = landmarks.fittingDoor(spriteHeight: height, viewportWidth: viewport.width,
-                                                plateHeight: viewport.height)
-            precondition(fitted.doorstepScale > 0 && fitted.doorstepScale <= 1)
-            precondition(height * fitted.doorstepScale <= landmarks.doorRect.height / canvas.height * viewport.height + 0.01)
-            precondition(0.72 * height * fitted.doorstepScale <= landmarks.doorRect.width / canvas.width * viewport.width + 0.01)
         }
 
         func trip(_ from: [WardrobeItem], _ to: [WardrobeItem]) -> CornerShopVisit {
@@ -162,6 +156,8 @@ struct CornerShopChecks {
             let fetch = visit.next.contains { $0.slot == .held && StreetUmbrella.matches($0.index / 5) }
             for elapsed in stride(from: 0.0, through: visit.duration, by: 1.0 / 60) {
                 let frame = visit.sample(elapsed: elapsed).0
+                precondition((35.0 / 36...1).contains(frame.scale))
+                if frame.visible == 1 { precondition(frame.scale == 1) }
                 let drawnOpen = visit.items(at: frame).filter { $0.slot == .held && StreetUmbrella.matches($0.index / 5) }.count
                 let drawnFolded = visit.foldedUmbrella(at: frame) == nil ? 0 : 1
                 precondition(drawnOpen + drawnFolded == (frame.carriesUmbrella ? 1 : 0))
@@ -177,7 +173,7 @@ struct CornerShopChecks {
                     precondition(start.visible == 1 && step.end.visible == 0 && (0..<1).contains(mid.visible))
                     precondition(pose.facesLeft == (landmarks.inside.x < landmarks.doorstep.x))
                 case .inside:
-                    precondition(mid.visible == 0 && mid.place == landmarks.inside)
+                    precondition(mid.visible == 0 && mid.place == landmarks.inside && mid.scale < 1)
                     precondition(!start.dressed && step.end.dressed)
                     precondition(step.end.carriesUmbrella == fetch)
                     precondition(start.door == 1 && step.end.door == 1)
@@ -205,9 +201,7 @@ struct CornerShopChecks {
             let panelTop = viewport.height - controlsHeight
             let plateHeight = landmarks.displayHeight(fullHeight: viewport.height, panelTop: panelTop)
             precondition(plateHeight > 0 && plateHeight <= viewport.height)
-            let fitted = landmarks.fittingDoor(spriteHeight: min(plateHeight * 0.17, viewport.width * 0.34),
-                                                viewportWidth: viewport.width, plateHeight: plateHeight)
-            let feet = [fitted.pavement.feet, fitted.doorstep.feet, fitted.inside.feet]
+            let feet = [landmarks.pavement.feet, landmarks.doorstep.feet, landmarks.inside.feet]
             let lowest = feet.max()!
             precondition(lowest * plateHeight <= panelTop - 12 + 0.01)
         }

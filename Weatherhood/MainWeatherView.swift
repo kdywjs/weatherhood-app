@@ -159,21 +159,11 @@ struct MainWeatherView: View {
                                     if !reduceMotion { weeklyProgress = 1 - min(1, max(0, fraction)) }
                                 }, cancelDrag: { setWeekly(showsWeekly) }, close: closeWeekly)
                     .padding(.top, headerHeight + 12)
-                    .padding(.bottom, weeklySidewalkHeight(in: geometry))
                     .offset(x: geometry.size.width * (1 - weeklyProgress))
                     .allowsHitTesting(showsWeekly)
                     .accessibilityHidden(!showsWeekly)
             }
             .clipped()
-            .overlay(alignment: .bottom) {
-                if showsWeekly {
-                    Color.clear
-                        .frame(height: weeklySidewalkHeight(in: geometry))
-                        .contentShape(Rectangle())
-                        .gesture(streetSwipe(width: geometry.size.width))
-                        .accessibilityHidden(true)
-                }
-            }
             .overlay(alignment: .top) {
                 header.padding(.horizontal, 24)
             }
@@ -848,12 +838,6 @@ struct MainWeatherView: View {
         }
         .allowsHitTesting(false)
         .accessibilityHidden(true)
-    }
-
-    private func weeklySidewalkHeight(in geometry: GeometryProxy) -> CGFloat {
-        let h = min(geometry.size.width * 0.34, geometry.size.height * 0.18)
-        let propHeadroom = h * CGFloat(StreetUmbrella.headroom) / 36
-        return min(geometry.size.height * 0.34, h + propHeadroom + 22)
     }
 
     @ViewBuilder private func streetCharacter(in geometry: GeometryProxy) -> some View {

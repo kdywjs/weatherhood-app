@@ -28,7 +28,6 @@ struct WeatherSceneLandmarks {
     let inside: ShopLocation
     let doorRect: CGRect
     let hinge: Hinge
-    var doorstepScale = 1.0
 
     var entersLeft: Bool { inside.x < doorstep.x }
 
@@ -37,15 +36,6 @@ struct WeatherSceneLandmarks {
         guard let panelTop, panelTop > 12 else { return fullHeight }
         let lowest = max(pavement.feet, doorstep.feet, inside.feet)
         return max(1, min(fullHeight, (panelTop - 12) / lowest))
-    }
-
-    /// Fit through the painted opening at both compact and regular display widths.
-    func fittingDoor(spriteHeight: CGFloat, viewportWidth: CGFloat, plateHeight: CGFloat) -> Self {
-        var result = self
-        let heightScale = doorRect.height / Self.plate.height * plateHeight * 0.90 / spriteHeight
-        let widthScale = doorRect.width / Self.plate.width * viewportWidth / (spriteHeight * 0.72)
-        result.doorstepScale = min(1, heightScale, widthScale)
-        return result
     }
 }
 
@@ -86,8 +76,9 @@ enum ShopAction {
 
 struct ShopFrame {
     var place: ShopLocation
-    var scale = 1.0
     var visible = 1.0
+    /// Crossing the jamb changes the 36-pixel sprite height by at most one source pixel.
+    var scale: Double { 1 - (1 - visible) / 36 }
     var door = 0.0
     var dressed = false
     var carriesUmbrella = false
@@ -128,22 +119,20 @@ struct CornerShopVisit {
             update(&frame)
             plan.append(Step(action: action, duration: duration, end: frame))
         }
-        func walk(to place: ShopLocation, scale: Double = 1) {
+        func walk(to place: ShopLocation) {
             let distance = hypot(frame.place.x - place.x, (frame.place.feet - place.feet) * 2)
             step(.walk, max(0.22, min(0.8, distance / 0.36))) {
                 $0.place = place
-                $0.scale = scale
             }
         }
 
         step(.notice, 0.18)
-        walk(to: landmarks.doorstep, scale: landmarks.doorstepScale)
+        walk(to: landmarks.doorstep)
         if oldUmbrella != nil { step(.fold, 0.34) { $0.spread = 0 } }
         step(.openDoor, 0.24) { $0.door = 1 }
         step(.enter, 0.56) {
             $0.place = landmarks.inside
             $0.visible = 0
-            $0.scale = landmarks.doorstepScale * 0.78
         }
         // Exchange every item together only after the last pixel has crossed the jamb.
         step(.inside, 0.32) {
@@ -153,7 +142,6 @@ struct CornerShopVisit {
         step(.leave, 0.56) {
             $0.place = landmarks.doorstep
             $0.visible = 1
-            $0.scale = landmarks.doorstepScale
         }
         step(.closeDoor, 0.24) { $0.door = 0 }
         if newUmbrella != nil { step(.unfold, 0.40) { $0.spread = 1 } }
@@ -181,7 +169,6 @@ struct CornerShopVisit {
                 let blend = { (a: Double, b: Double) in a + (b - a) * t }
                 var frame = t < 1 ? begin : end
                 frame.place = begin.place.toward(end.place, by: t)
-                frame.scale = blend(begin.scale, end.scale)
                 frame.visible = blend(begin.visible, end.visible)
                 frame.door = blend(begin.door, end.door)
                 frame.spread = blend(begin.spread, end.spread)
@@ -340,9 +327,8 @@ struct StreetWeatherScene<Actor: View>: View {
         let pose = worn.pose(elapsed: max(0, now.timeIntervalSince(settled)))
         let origin = ShopLocation(x: landmarks.pavement.x + Double(pose.offsetPixels) * height / 36 / viewport.width,
                                   feet: landmarks.pavement.feet)
-        let route = landmarks.fittingDoor(spriteHeight: height, viewportWidth: viewport.width, plateHeight: plateHeight)
         guard let trip = CornerShopVisit(previous: worn.items, next: npc.items, origin: origin,
-                                         signals: signals, landmarks: route) else {
+                                         signals: signals, landmarks: landmarks) else {
             self.worn = npc
             return
         }
@@ -405,8 +391,7 @@ struct StreetWeatherScene<Actor: View>: View {
         let homeOffset = departureOffset * max(0, 1 - (time - leftHomeAt) / 0.7)
         let weeklyX = viewport.width * 1.54
         let x = (homeX + homeOffset) * (1 - progress) + weeklyX * progress
-        let homeFeet = plateHeight * landmarks.pavement.feet - topInset
-        let feet = homeFeet * (1 - progress) + (viewport.height - 9) * progress
+        let feet = plateHeight * landmarks.pavement.feet - topInset
         let stride = Int(abs(x / pixel / 3.5))
         let walk = follow.facesLeft ? 3 - stride % 4 : stride % 4
         let pose = StreetNPCPose(forwardLean: jogging ? (follow.facesLeft ? -0.13 : 0.13) : 0,

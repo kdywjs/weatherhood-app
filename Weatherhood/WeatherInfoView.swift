@@ -46,7 +46,7 @@ struct WeatherInfoView: View {
                 .foregroundStyle(Color.white)
                 .padding(14)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .weeklyPixelPanel(fill: WeeklyPixel.ink.opacity(reduceTransparency ? 1 : 0.64))
+                .weeklyPixelPanel(fill: WeeklyPixel.ink.opacity(reduceTransparency ? 1 : 0.64), frosted: !reduceTransparency)
                 if live.region != nil {
                     hourlyCard
                     weeklyCard
@@ -86,7 +86,7 @@ struct WeatherInfoView: View {
         }
         .padding(.vertical, 10)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .weeklyPixelPanel(fill: WeeklyPixel.paper.opacity(reduceTransparency ? 1 : 0.58))
+        .weeklyPixelPanel(fill: WeeklyPixel.paper.opacity(reduceTransparency ? 1 : 0.58), frosted: !reduceTransparency)
     }
 
     private static let midnightDateFormatter: DateFormatter = {
@@ -215,7 +215,7 @@ struct WeatherInfoView: View {
         }
         .padding(.horizontal, 10)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .weeklyPixelPanel(fill: WeeklyPixel.paper.opacity(reduceTransparency ? 1 : 0.58))
+        .weeklyPixelPanel(fill: WeeklyPixel.paper.opacity(reduceTransparency ? 1 : 0.58), frosted: !reduceTransparency)
     }
 
     private func dateLabel(_ day: WeeklyWeather.Day) -> some View {
@@ -300,8 +300,11 @@ struct WeeklyPixelPanel: Shape {
 }
 
 extension View {
-    func weeklyPixelPanel(fill: Color) -> some View {
+    func weeklyPixelPanel(fill: Color, frosted: Bool = false) -> some View {
         self.background(WeeklyPixelPanel().fill(fill))
+            .background {
+                if frosted { WeeklyPixelPanel().fill(.ultraThinMaterial).opacity(0.35) }
+            }
             .overlay(WeeklyPixelPanel().stroke(WeeklyPixel.ink, lineWidth: 2))
             .background {
                 ZStack {
