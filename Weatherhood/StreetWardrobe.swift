@@ -268,7 +268,7 @@ struct StreetWardrobeOverlay: View {
                     let start = CGPoint(x: CGFloat(p.0) + 0.5, y: CGFloat(p.1) + 0.5)
                     let dx = CGFloat(q.0 - p.0), dy = CGFloat(q.1 - p.1)
                     let lengthSquared = dx * dx + dy * dy
-                    let radius = CGFloat(width) / 2
+                    let radius = CGFloat(width) / 2 - (color == ink ? 0.35 : 0)
                     let xRange = Int(floor((min(start.x, start.x + dx) - radius) * scale))..<Int(ceil((max(start.x, start.x + dx) + radius) * scale))
                     let yRange = Int(floor((min(start.y, start.y + dy) - radius) * scale))..<Int(ceil((max(start.y, start.y + dy) + radius) * scale))
                     var path = Path()

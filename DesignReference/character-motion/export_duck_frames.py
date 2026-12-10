@@ -8,7 +8,7 @@ from zipfile import ZipFile
 
 from PIL import Image, ImageDraw
 
-from sprite_grid import render_pose
+from sprite_grid import render_pose, narrow_outline
 
 HERE = Path(__file__).resolve().parent
 SETS = HERE.parents[1] / "Weatherhood" / "Assets.xcassets"
@@ -40,6 +40,7 @@ def export_frames():
                         draw.rectangle((left, 33, right + 1, 34), fill=ink)
             else:
                 frame = render_pose(frame)
+            frame = narrow_outline(frame, [(50, 21, 46, 255), (53, 21, 41, 255)], protect_face=True)
             directory = SETS / f"Platypus{name}.imageset"
             manifest = json.loads((directory / "Contents.json").read_text())
             frame.save(directory / manifest["images"][0]["filename"], optimize=True)

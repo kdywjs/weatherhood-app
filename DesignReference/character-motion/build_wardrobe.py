@@ -8,7 +8,7 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw
 
-from sprite_grid import ART_SIZE, RIG_SIZE, render_pose
+from sprite_grid import ART_SIZE, RIG_SIZE, render_pose, narrow_outline
 
 HERE = Path(__file__).resolve().parent
 ASSETS = HERE.parents[1] / "Weatherhood" / "Assets.xcassets"
@@ -359,7 +359,7 @@ def finish_item(tile, slot, model, detail, view, bob):
                 base = image.getpixel((x, y))
                 if color[3] and base[3] and base != ink:
                     image.putpixel((x, y), color)
-    return image
+    return narrow_outline(image, [tuple(INK)])
 
 
 def build():
