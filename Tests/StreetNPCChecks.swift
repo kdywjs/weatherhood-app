@@ -38,7 +38,7 @@ struct StreetNPCChecks {
             let imageURL = directory.appendingPathComponent(manifest.images[0].filename)
             let source = CGImageSourceCreateWithURL(imageURL as CFURL, nil)!
             let frame = CGImageSourceCreateImageAtIndex(source, 0, nil)!
-            precondition(frame.width == 36 && frame.height == 36, "Incorrect body frame dimensions for \(pose)")
+            precondition(frame.width == 100 && frame.height == 100, "Incorrect body frame dimensions for \(pose)")
         }
     }
 
@@ -55,62 +55,91 @@ struct StreetNPCChecks {
         }
     }
 
+    /// A nearest-neighbor enlargement is constant within every original rig pixel.
+    private static func hasFineDetail(_ tile: Data.SubSequence, size: Int) -> Bool {
+        tile.withUnsafeBytes { raw in
+            let colors = raw.bindMemory(to: UInt32.self)
+            for y in 0..<size {
+                for x in 0..<size {
+                    let cellX = (2 * x + 1) * 36 / (size * 2)
+                    let cellY = (2 * y + 1) * 36 / (size * 2)
+                    let centerX = (cellX * 2 + 1) * size / 72
+                    let centerY = (cellY * 2 + 1) * size / 72
+                    if colors[y * size + x] != colors[centerY * size + centerX] { return true }
+                }
+            }
+            return false
+        }
+    }
+
     private static func checkArt() throws {
         var identifiers = Set<String>()
         for slot in WardrobeSlot.allCases {
             let name = slotNames[slot]!
-            let dir = URL(fileURLWithPath: "Weatherhood/Assets.xcassets/Wardrobe\(name).imageset")
-            let metadata = try Data(contentsOf: dir.appendingPathComponent("Contents.json"))
-            let manifest = try JSONDecoder().decode(AssetManifest.self, from: metadata)
-            let url = dir.appendingPathComponent(manifest.images[0].filename)
-            let source = CGImageSourceCreateWithURL(url as CFURL, nil)!
-            let atlas = CGImageSourceCreateImageAtIndex(source, 0, nil)!
-            let width = atlas.width
-            let height = atlas.height
             let count = expectedCount(slot)
-            precondition(slot.count == count && width == 360 && height == (count / 10) * WardrobePose.allCases.count * 36, name)
-            var bytes = [UInt8](repeating: 0, count: width * height * 4)
-            bytes.withUnsafeMutableBytes { storage in
-                let context = CGContext(data: storage.baseAddress, width: width, height: height,
-                                        bitsPerComponent: 8, bytesPerRow: width * 4,
-                                        space: CGColorSpaceCreateDeviceRGB(),
-                                        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue |
-                                            CGBitmapInfo.byteOrder32Big.rawValue)!
-                context.draw(atlas, in: CGRect(x: 0, y: 0, width: width, height: height))
-            }
-
+            precondition(slot.count == count)
             var drawings = Set<Data>()
             var colorIndependentDrawings = Set<Data>()
+            var bytes = [UInt8]()
+            var width = 0, height = 0
             for index in 0..<count {
                 let item = WardrobeItem(slot: slot, index: index)
+                if index.isMultiple(of: WardrobeAtlas.itemsPerPage) {
+                    let folder = WardrobeAtlas.name(for: item)
+                    let directory = URL(fileURLWithPath: "Weatherhood/Assets.xcassets/\(folder).imageset")
+                    let manifest = try JSONDecoder().decode(AssetManifest.self, from: Data(contentsOf: directory.appendingPathComponent("Contents.json")))
+                    let url = directory.appendingPathComponent(manifest.images[0].filename)
+                    let source = CGImageSourceCreateWithURL(url as CFURL, nil)!
+                    let atlas = CGImageSourceCreateImageAtIndex(source, 0, nil)!
+                    width = atlas.width
+                    height = atlas.height
+                    precondition(width == 2000 && height == min(count - index, 20) * 6 * 100 / 20)
+                    bytes = [UInt8](repeating: 0, count: width * height * 4)
+                    bytes.withUnsafeMutableBytes { storage in
+                        let context = CGContext(data: storage.baseAddress, width: width, height: height,
+                                                bitsPerComponent: 8, bytesPerRow: width * 4,
+                                                space: CGColorSpaceCreateDeviceRGB(),
+                                                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue |
+                                                    CGBitmapInfo.byteOrder32Big.rawValue)!
+                        context.draw(atlas, in: CGRect(x: 0, y: 0, width: width, height: height))
+                    }
+                }
                 precondition(identifiers.insert(item.id).inserted, "Duplicate item ID: \(item.id)")
                 var drawing = Data()
                 for pose in WardrobePose.allCases.map(\.rawValue) {
-                    var ink = 0
-                    for row in 0..<36 {
-                        let x = index % 10 * 36
-                        let y = (index / 10 * WardrobePose.allCases.count + pose) * 36 + row
-                        let start = (y * width + x) * 4
-                        let end = start + 36 * 4
-                        drawing.append(contentsOf: bytes[start..<end])
-                        for alpha in stride(from: start + 3, to: end, by: 4) where bytes[alpha] != 0 { ink += 1 }
+                    let cell = WardrobeAtlas.rect(index: index, pose: pose)
+                    let x = Int(cell.minX), y = Int(cell.minY), size = Int(cell.width)
+                    precondition(size == 100 && x + size <= width && y + size <= height)
+                    for row in 0..<size {
+                        let start = ((y + row) * width + x) * 4
+                        drawing.append(contentsOf: bytes[start..<(start + size * 4)])
+                    }
+                    precondition(hasFineDetail(drawing.suffix(size * size * 4), size: size),
+                                 "Missing fine pixel detail for \(item.id) pose \(pose)")
+                    // Sample the center of each rig unit to verify the original hand/foot contract.
+                    let centers = (0..<36).map { (2 * $0 + 1) * size / 72 }
+                    var tile = [UInt8]()
+                    tile.reserveCapacity(36 * 36 * 4)
+                    for cy in centers {
+                        for cx in centers {
+                            let offset = ((y + cy) * width + x + cx) * 4
+                            tile.append(contentsOf: bytes[offset..<offset + 4])
+                        }
                     }
                     if slot == .held && StreetUmbrella.matches(index / 5) {
-                        try checkUmbrella(index: index, pose: pose, atlasBytes: bytes, atlasWidth: width)
+                        try checkUmbrella(pose: pose, tile: tile)
                     }
                     if slot.count == 100 {
-                        let area = Array(drawing.suffix(36 * 36 * 4))
-                        checkCoatMask(area, item: item, pose: WardrobePose(rawValue: pose)!)
+                        checkCoatMask(tile, item: item, pose: WardrobePose(rawValue: pose)!)
                     }
                     if slot == .neck {
-                        let tile = drawing.suffix(36 * 36 * 4)
                         let crown = tile.prefix(8 * 36 * 4)
                         let hasCap = stride(from: 3, to: crown.count, by: 4).contains {
                             crown[crown.startIndex + $0] > 0
                         }
                         precondition(hasCap == (index >= 5), "Cool cowl and winter cap must be visually distinct")
                     }
-                    precondition(ink >= 3, "Invisible pose \(pose) in \(item.id)")
+                    precondition(stride(from: 3, to: tile.count, by: 4).filter { tile[$0] != 0 }.count >= 3, "Invisible pose \(pose) in \(item.id)")
                 }
                 precondition(drawings.insert(drawing).inserted, "Identical six-pose pixels: \(item.id)")
                 // Compare artwork after mapping its colors to labels in first-appearance order.
@@ -167,7 +196,7 @@ struct StreetNPCChecks {
     }
 
     /// Use the shipped body and umbrella pixels to catch collisions during both opening and walking.
-    private static func checkUmbrella(index: Int, pose: Int, atlasBytes: [UInt8], atlasWidth: Int) throws {
+    private static func checkUmbrella(pose: Int, tile: [UInt8]) throws {
         let fitting = WardrobePose(rawValue: pose)!
         let front = fitting == .front, bob = fitting.bob
         let bodyURL = bodyFile(fitting)
@@ -180,9 +209,8 @@ struct StreetNPCChecks {
             context.draw(body, in: CGRect(x: 0, y: 0, width: 36, height: 36))
         }
         let mask = stride(from: 3, to: bodyBytes.count, by: 4).map { bodyBytes[$0] }
-        let startX = index % 10 * 36, startY = (index / 10 * WardrobePose.allCases.count + pose) * 36
         func painted(_ x: Int, _ y: Int) -> Bool {
-            atlasBytes[((startY + y) * atlasWidth + startX + x) * 4 + 3] > 0
+            tile[(y * 36 + x) * 4 + 3] > 0
         }
         let gripX = fitting.gripX, gripY = 25 + bob, crown = front ? 18 : (fitting == .turn ? 20 : 22)
         let handleY = gripY + StreetUmbrella.lift

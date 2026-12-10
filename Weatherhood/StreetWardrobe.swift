@@ -37,6 +37,24 @@ enum WardrobePose: Int, CaseIterable {
     var farShoulderX: Int { self == .turn ? 23 : (self == .front ? 24 : 22) }
 }
 
+/// 100-pixel drawings fit the 36-unit animation rig. Poses of each item are consecutive.
+enum WardrobeAtlas {
+    static let cellSize = 100
+    static let columns = 20
+    static let itemsPerPage = 20
+
+    static func name(for item: WardrobeItem) -> String {
+        let page = item.index / itemsPerPage
+        return page == 0 ? item.slot.asset : "\(item.slot.asset)Page\(page + 1)"
+    }
+
+    static func rect(index: Int, pose: Int) -> CGRect {
+        let cell = index % itemsPerPage * WardrobePose.allCases.count + pose
+        return CGRect(x: cell % columns * cellSize, y: cell / columns * cellSize,
+                      width: cellSize, height: cellSize)
+    }
+}
+
 enum StreetUmbrella {
     // Only the umbrella cells use a raised registration point; all other atlas cells match the body.
     static let lift = 8
@@ -155,12 +173,11 @@ enum WardrobeCells {
         guard (0..<item.slot.count).contains(item.index), WardrobePose(rawValue: pose) != nil else { return nil }
         let key = "\(item.id)-\(pose)" as NSString
         if let hit = cache.object(forKey: key) { return Image(uiImage: hit).interpolation(.none) }
-        guard let atlas = UIImage(named: item.slot.asset)?.cgImage else { return nil }
-        let cell = CGRect(x: (item.index % 10) * 36, y: ((item.index / 10) * WardrobePose.allCases.count + pose) * 36,
-                          width: 36, height: 36)
+        guard let atlas = UIImage(named: WardrobeAtlas.name(for: item))?.cgImage else { return nil }
+        let cell = WardrobeAtlas.rect(index: item.index, pose: pose)
         guard let pixels = atlas.cropping(to: cell) else { return nil }
         let image = UIImage(cgImage: pixels, scale: 1, orientation: .up)
-        cache.setObject(image, forKey: key, cost: 36 * 36 * 4)
+        cache.setObject(image, forKey: key, cost: pixels.bytesPerRow * pixels.height)
         return Image(uiImage: image).interpolation(.none)
     }
 }
@@ -246,12 +263,32 @@ struct StreetWardrobeOverlay: View {
                 let palm = (wristX, wristY)
 
                 func stroke(_ p: (Int,Int), _ q: (Int,Int), width: Int, color: Color) {
-                    let length = max(abs(q.0-p.0), abs(q.1-p.1), 1)
+                    // Trace a capsule in the clothing pixel grid, retaining the original joint centers.
+                    let scale = CGFloat(WardrobeAtlas.cellSize) / 36
+                    let start = CGPoint(x: CGFloat(p.0) + 0.5, y: CGFloat(p.1) + 0.5)
+                    let dx = CGFloat(q.0 - p.0), dy = CGFloat(q.1 - p.1)
+                    let lengthSquared = dx * dx + dy * dy
+                    let radius = CGFloat(width) / 2
+                    let xRange = Int(floor((min(start.x, start.x + dx) - radius) * scale))..<Int(ceil((max(start.x, start.x + dx) + radius) * scale))
+                    let yRange = Int(floor((min(start.y, start.y + dy) - radius) * scale))..<Int(ceil((max(start.y, start.y + dy) + radius) * scale))
                     var path = Path()
-                    for i in 0...length {
-                        let x = p.0 + Int((Double(q.0-p.0)*Double(i)/Double(length)).rounded())
-                        let y = p.1 + Int((Double(q.1-p.1)*Double(i)/Double(length)).rounded())
-                        path.addRect(CGRect(x:x-width/2, y:y-width/2, width:width, height:width))
+                    for y in yRange {
+                        var first: Int?
+                        var last = 0
+                        for x in xRange {
+                            let rx = (CGFloat(x) + 0.5) / scale - start.x
+                            let ry = (CGFloat(y) + 0.5) / scale - start.y
+                            let projection = lengthSquared > 0 ? min(1, max(0, (rx * dx + ry * dy) / lengthSquared)) : 0
+                            let ex = rx - projection * dx, ey = ry - projection * dy
+                            if ex * ex + ey * ey <= radius * radius {
+                                if first == nil { first = x }
+                                last = x
+                            }
+                        }
+                        if let first {
+                            path.addRect(CGRect(x: CGFloat(first) / scale, y: CGFloat(y) / scale,
+                                                width: CGFloat(last - first + 1) / scale, height: 1 / scale))
+                        }
                     }
                     context.fill(path, with:.color(color), style:FillStyle(antialiased:false))
                 }

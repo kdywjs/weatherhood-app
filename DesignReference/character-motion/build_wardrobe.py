@@ -1,16 +1,20 @@
-"""Export Weatherhood's original, integer-grid outfit layers (Python standard library).
+"""Export Weatherhood's original, integer-grid outfit layers (Pillow and NumPy).
 
-Atlas columns are itemIndex % 10; rows are (itemIndex // 10) * 6 + pose.
+Six poses per item are packed consecutively across 20 columns.
 Pose 0 looks forward, poses 1..4 match the right-facing walk drawings, pose 5 is the three-quarter turn.
 """
 import json
-import struct
-import zlib
 from pathlib import Path
+
+from PIL import Image, ImageDraw
+
+from sprite_grid import ART_SIZE, RIG_SIZE, render_pose
 
 HERE = Path(__file__).resolve().parent
 ASSETS = HERE.parents[1] / "Weatherhood" / "Assets.xcassets"
-SIZE = 36
+SIZE = RIG_SIZE
+COLUMNS = 20
+ITEMS_PER_PAGE = 20
 POSES = 6
 CLEAR = bytes(4)
 INK = bytes.fromhex("29162fff")
@@ -293,54 +297,122 @@ def handheld(t,model,detail,view,bob):
     else:
         accents(t,x+1,y+(1 if model in [4,5] else 3),detail)
 
-def png(w,h,rows):
-    def chunk(tag,content):
-        return struct.pack(">I",len(content))+tag+content+struct.pack(">I",zlib.crc32(tag+content))
-    return (b"\x89PNG\r\n\x1a\n"+chunk(b"IHDR",struct.pack(">IIBBBBB",w,h,8,6,0,0,0))+
-            chunk(b"IDAT",zlib.compress(b"".join(b"\0"+row for row in rows),9))+chunk(b"IEND",b""))
+def finish_item(tile, slot, model, detail, view, bob):
+    source = Image.frombytes("RGBA", (SIZE, SIZE), b"".join(b"".join(row) for row in tile.rows))
+    image = render_pose(source)
+    # These marks live on the finer grid. Clip them to fabric so a moving
+    # collar, lens, glove or cup can never acquire floating details.
+    marks = Image.new("RGBA", image.size)
+    draw = ImageDraw.Draw(marks)
+    scale = ART_SIZE / SIZE
+
+    def seam(x, y, dx, dy, shade):
+        start = (round(x * scale), round((y + bob) * scale))
+        end = (round((x + dx) * scale), round((y + dy + bob) * scale))
+        draw.line((start, end), fill=tuple(tile.palette[shade]))
+
+    if slot in SLOTS[:5]:
+        x = {"front": 21, "turn": 22, "side": 23}[view]
+        if slot in ("Jacket", "Raincoat"):
+            for y in (23, 25, 27):
+                seam(x - 0.3, y, 0.65, 0, "h")
+        elif slot == "Puffer":
+            seam(x - 4, 24.4, 2.8, 0, "h")
+            seam(x + 1, 27.4, 1.8, 0, "s")
+        else:
+            seam(x - 2.3, 20, 1.5, 0.6, "h")
+            seam(x + 1, 25.5, 1, -0.6, "s")
+    elif slot == "Eyes":
+        x = {"front": 13, "turn": 15, "side": 19}[view]
+        seam(x + 1.8, 11.5, 1.5, -1, "i")
+    elif slot == "Back":
+        x = {"front": 5, "turn": 6, "side": 7}[view]
+        seam(x + 1.3, 24.1, 3, 0, "s")
+        seam(x + 3.8, 24.4, 0, 1, "a")
+    elif slot == "Hands":
+        x = {"front": 18, "turn": 22, "side": 25}[view]
+        seam(x + 1.2, 26.1, 1.3, 0.3, "s")
+    elif slot == "LowerFace":
+        x = {"front": 20, "turn": 22, "side": 25}[view]
+        seam(x + 2, 16.2, 3 + detail % 2, 0, "h")
+    elif slot == "Neck":
+        x = {"front": 13, "turn": 14, "side": 15}[view]
+        for offset in (1, 3, 5):
+            seam(x + offset, 19.1, 0.5, 0.7, "s")
+    elif slot == "Held":
+        x = {"front": 17, "turn": 22, "side": 25}[view]
+        if model in (6, 8):
+            crown = {"front": 18, "turn": 20, "side": 22}[view]
+            seam(crown + 1, 1.3, 3, 3.5, "s")
+        elif model in (4, 5):
+            seam(x + 1, 16.5, 2, 2.5, "h")
+        else:
+            seam(x + 0.8, 22, 0, 1.6, "h")
+
+    # Preserve all silhouette/ink edges, including thin straps and the umbrella shaft.
+    ink = tuple(INK)
+    box = marks.getbbox()
+    if box:
+        for y in range(box[1], box[3]):
+            for x in range(box[0], box[2]):
+                color = marks.getpixel((x, y))
+                base = image.getpixel((x, y))
+                if color[3] and base[3] and base != ink:
+                    image.putpixel((x, y), color)
+    return image
+
 
 def build():
     fabrics = bytearray()
     for slot_no,slot in enumerate(SLOTS):
-        count=100 if slot_no<5 else 50
-        sheet_rows=[bytearray(SIZE*10*4) for _ in range(SIZE*POSES*(count//10))]
-        fingerprints=set()
-        for i in range(count):
-            model,detail=divmod(i,10 if slot_no<5 else 5)
-            swatch=swatch_for(slot,model,detail)
-            if slot_no < 5: fabrics.extend(bytes.fromhex(swatch[0]))
+        count = 100 if slot_no < 5 else 50
+        base_directory = ASSETS / f"Wardrobe{slot}.imageset"
+        manifest = (base_directory / "Contents.json").read_bytes()
+        fingerprints = set()
+        preview = Image.new("RGBA", (5 * ART_SIZE, ART_SIZE))
+        for index in range(count):
+            page, local_index = divmod(index, ITEMS_PER_PAGE)
+            if local_index == 0:
+                page_count = min(ITEMS_PER_PAGE, count - index)
+                sheet = Image.new("RGBA", (COLUMNS * ART_SIZE, page_count * POSES // COLUMNS * ART_SIZE))
+            model, detail = divmod(index, 10 if slot_no < 5 else 5)
+            swatch = swatch_for(slot, model, detail)
+            if slot_no < 5:
+                fabrics.extend(bytes.fromhex(swatch[0]))
             for pose in range(POSES):
-                view="front" if pose==0 else ("turn" if pose==5 else "side")
-                bob=(pose-1)%2 if view=="side" else 0
-                tile=Tile(swatch)
-                if slot_no<5: clothing(tile,slot,model,detail,view,bob)
-                else: accessory(tile,slot,model,detail,view,bob)
-                packed=[b"".join(row) for row in tile.rows]
-                if pose==0:
-                    fingerprint=b"".join(packed)
-                    assert fingerprint not in fingerprints, (slot,i)
+                view = "front" if pose == 0 else ("turn" if pose == 5 else "side")
+                bob = (pose - 1) % 2 if view == "side" else 0
+                tile = Tile(swatch)
+                if slot_no < 5:
+                    clothing(tile, slot, model, detail, view, bob)
+                else:
+                    accessory(tile, slot, model, detail, view, bob)
+                image = finish_item(tile, slot, model, detail, view, bob)
+                if pose == 0:
+                    fingerprint = image.tobytes()
+                    assert fingerprint not in fingerprints, (slot, index)
                     fingerprints.add(fingerprint)
-                y0=((i//10)*POSES+pose)*SIZE
-                x0=(i%10)*SIZE*4
-                for y,row in enumerate(packed):
-                    sheet_rows[y0+y][x0:x0+SIZE*4]=row
-        directory=ASSETS/f"Wardrobe{slot}.imageset"
-        directory.mkdir(exist_ok=True)
-        (directory/"atlas.png").write_bytes(png(SIZE*10,len(sheet_rows),sheet_rows))
-        (directory/"Contents.json").write_text(json.dumps({"images":[{"filename":"atlas.png","idiom":"universal"}],"info":{"author":"xcode","version":1}},indent=2)+"\n")
+                row, col = divmod(local_index * POSES + pose, COLUMNS)
+                sheet.paste(image, (col * ART_SIZE, row * ART_SIZE))
+                if index == 0 and pose < 5:
+                    preview.paste(image, (pose * ART_SIZE, 0))
+            if local_index == page_count - 1:
+                name = f"Wardrobe{slot}" if page == 0 else f"Wardrobe{slot}Page{page + 1}"
+                directory = ASSETS / f"{name}.imageset"
+                directory.mkdir(exist_ok=True)
+                (directory / "Contents.json").write_bytes(manifest)
+                sheet.save(directory / "atlas.png", compress_level=9)
         if slot_no < 5:
-            # Five-frame strips are still usable for previews outside the animated wardrobe.
-            preview = [b"".join(sheet_rows[pose*SIZE+y][:SIZE*4] for pose in range(5)) for y in range(SIZE)]
-            (ASSETS/f"Wear{slot}.imageset"/"strip.png").write_bytes(png(SIZE*5,SIZE,preview))
-    # Cup strips have a fixed grip in the walk cycle and rise to the bill during a sip.
+            preview.save(ASSETS / f"Wear{slot}.imageset" / "strip.png")
     for name, lifts in [("ColdCupWalk", [0,0,0,0]), ("ColdCupActing", [0,0,1,2,3,4,4,3,2,1,0])]:
-        tiles = []
-        for step,lift in enumerate(lifts):
-            tile = Tile(swatch_for("Held",2,0))
-            handheld(tile,2,0,"side",step%2 if name=="ColdCupWalk" else 0)
-            tiles.append([b"".join(tile.rows[min(SIZE-1,row+lift)]) for row in range(SIZE)])
-        strip = [b"".join(tile[y] for tile in tiles) for y in range(SIZE)]
-        (ASSETS/f"{name}.imageset"/"strip.png").write_bytes(png(SIZE*len(tiles),SIZE,strip))
+        strip = Image.new("RGBA", (len(lifts) * ART_SIZE, ART_SIZE))
+        for step, lift in enumerate(lifts):
+            tile = Tile(swatch_for("Held", 2, 0))
+            bob = step % 2 if name == "ColdCupWalk" else 0
+            handheld(tile, 2, 0, "side", bob)
+            cup = finish_item(tile, "Held", 2, 0, "side", bob)
+            strip.paste(cup, (step * ART_SIZE, -round(lift * ART_SIZE / SIZE)))
+        strip.save(ASSETS / f"{name}.imageset" / "strip.png")
     dataset = ASSETS/"WardrobeFabrics.dataset"
     dataset.mkdir(exist_ok=True)
     (dataset/"colors.rgb").write_bytes(fabrics)
