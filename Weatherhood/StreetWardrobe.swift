@@ -86,6 +86,37 @@ struct WardrobeItem: Identifiable, Hashable {
     var id: String { "\(slot.rawValue)-\(index)" }
 }
 
+/// Register the actual straw tip, mug rim or spout to the bill during a sip.
+struct DrinkContact {
+    let translation: CGPoint
+    let angle: Double
+    let swallow: Bool
+    let headOffset: CGSize
+
+    init?(family: Int?, gesture: String, subject: String, pose: WardrobePose, tick: Int) {
+        guard gesture == "sip", subject == "held", let family else { return nil }
+        let lip: CGPoint
+        let tilt: Double
+        switch family {
+        case 0, 1: lip = CGPoint(x: 66, y: 54); tilt = -17
+        case 2: lip = CGPoint(x: 97, y: 51); tilt = 0
+        case 3, 9: lip = CGPoint(x: 74, y: 50); tilt = -28
+        default: return nil
+        }
+        let t = min(1, max(0, min(Double(tick) / 3, Double(10 - tick) / 3)))
+        let progress = t * t * (3 - 2 * t)
+        swallow = (5...6).contains(tick)
+        // Lean by two art pixels, then dip one pixel on the held swallow.
+        headOffset = CGSize(width: 0.72 * progress, height: (swallow ? 0.72 : 0.36) * progress)
+        angle = tilt * progress
+        let radians = angle * .pi / 180
+        let dx = lip.x * 0.36 - 26, dy = lip.y * 0.36 - 25
+        let billX: Double = pose == .front ? 85 : (pose == .turn ? 87 : 93)
+        translation = CGPoint(x: headOffset.width + progress * (billX * 0.36 - 26 - dx * cos(radians) + dy * sin(radians)),
+                              y: headOffset.height + progress * (47 * 0.36 - 25 - dx * sin(radians) - dy * cos(radians)))
+    }
+}
+
 /// Screen-space source pixels, before the whole rig is mirrored. The two grips separate
 /// for a worn-item interaction, e.g. a cup stays at waist level while glasses are straightened.
 struct StreetWristPose: Equatable {
@@ -106,6 +137,7 @@ struct StreetWristPose: Equatable {
             y = -(heldFamily == 2 ? lift / 2 : lift)
             angle = Double(-lift * 2)
         case "warm": x = front ? -1 : -2; y = -lift
+            if heldFamily == 7 && subject == "held" { x -= lift; angle = Double((lift - 2) * 8) }
         case "fan": x = lift % 3 - 1; y = -lift; angle = Double(-22 + lift * 9)
         case "fanSwitch": x = 1; y = -lift; angle = Double(-10 + lift * 4)
         case "shade": x = 2; y -= 3
@@ -143,6 +175,32 @@ struct StreetWristPose: Equatable {
 }
 
 #if canImport(SwiftUI)
+/// The head and drink meet while the body and both feet stay planted.
+struct StreetDuckBody: View {
+    let asset: String
+    let drink: DrinkContact?
+
+    private var sprite: some View {
+        Image(asset).resizable().interpolation(.none)
+    }
+
+    var body: some View {
+        if let drink, drink.headOffset != .zero {
+            GeometryReader { geometry in
+                let unit = geometry.size.height / 36
+                let neck = 20 * unit
+                ZStack(alignment: .topLeading) {
+                    sprite.mask(alignment: .bottom) { Rectangle().frame(height: geometry.size.height - neck) }
+                    sprite.mask(alignment: .top) { Rectangle().frame(height: neck) }
+                        .offset(x: drink.headOffset.width * unit, y: drink.headOffset.height * unit)
+                }
+            }
+        } else {
+            sprite
+        }
+    }
+}
+
 extension StreetUmbrella {
     /// Erase only the umbrella layer where opaque face, bill or cap pixels cover its shaft.
     /// The palm and grip are below the neckline and are painted in the foreground.
@@ -197,6 +255,7 @@ struct StreetWardrobeOverlay: View {
         let image: Image
     }
 
+    var beatTick = 0
     var subject: String = "held"
     var turning = false
     var reachTarget: CGPoint?
@@ -215,16 +274,18 @@ struct StreetWardrobeOverlay: View {
         let family = held.map { $0.item.index / 5 }
         let wrist = StreetWristPose(gesture: gesture, handLift: handLift,
                                     front: front, subject: subject, heldFamily: family)
-        let baseX = pose.gripX
-        let palmX = reachTarget.map { Int($0.x.rounded()) } ?? (baseX + wrist.dx)
-        let palmY = reachTarget.map { Int($0.y.rounded()) } ?? (25 + bob + wrist.dy)
-
         let carriesUmbrella = StreetUmbrella.matches(family)
+        let baseX = held != nil && !carriesUmbrella ? 26 : pose.gripX
+        let sip = DrinkContact(family: family, gesture: gesture, subject: subject, pose: pose, tick: beatTick)
+        let propDX = sip?.translation.x ?? CGFloat(wrist.propDX)
+        let propDY = sip?.translation.y ?? CGFloat(wrist.propDY)
+        let palmX = reachTarget.map { Int($0.x.rounded()) } ?? (baseX + (sip.map { Int($0.translation.x.rounded()) } ?? wrist.dx))
+        let palmY = reachTarget.map { Int($0.y.rounded()) } ?? (25 + bob + (sip.map { Int($0.translation.y.rounded()) } ?? wrist.dy))
         return GeometryReader { geometry in
             let extra = carriesUmbrella ? geometry.size.height * CGFloat(StreetUmbrella.headroom) / 36 : 0
             Canvas { context, size in
                 context.translateBy(x: 0, y: extra)
-                context.scaleBy(x: size.width / 36, y: geometry.size.height / 36)
+                context.scaleBy(x: geometry.size.width / 36, y: geometry.size.height / 36)
                 let frame = CGRect(x: 0, y: 0, width: 36, height: 36)
                 func draw(_ cell: Cell) {
                     context.draw(context.resolve(cell.image), in: frame)
@@ -246,7 +307,13 @@ struct StreetWardrobeOverlay: View {
                         glasses.clip(to: Path(CGRect(x: 0, y: 0, width: 36, height: 18 + bob)))
                         glasses.draw(glasses.resolve(cell.image), in: frame)
                     } else {
-                        draw(cell)
+                        if slot == .eyes, let sip {
+                            var moving = context
+                            moving.translateBy(x: sip.headOffset.width, y: sip.headOffset.height)
+                            moving.draw(moving.resolve(cell.image), in: frame)
+                        } else {
+                            draw(cell)
+                        }
                     }
                 }
                 guard outer != nil || held != nil || gloves != nil else { return }
@@ -293,9 +360,10 @@ struct StreetWardrobeOverlay: View {
                     context.fill(path, with:.color(color), style:FillStyle(antialiased:false))
                 }
                 // When adjusting a scarf or spectacles the far hand continues carrying the prop.
-                let propGrip = (baseX + wrist.propDX, 25 + bob + wrist.propDY)
+                let propGrip = (baseX + Int(propDX.rounded()), 25 + bob + Int(propDY.rounded()))
                 let freeingHand = held != nil && (subject != "held" || gesture == "warm" || gesture == "brace")
-                let secondPalm = freeingHand ? (propGrip.0 + (front ? 3 : 2), propGrip.1 - 1) : (24, 25+bob)
+                let palmSpacing = family == 7 && gesture == "warm" ? 5 : (front ? 3 : 2)
+                let secondPalm = freeingHand ? (propGrip.0 + palmSpacing, propGrip.1 - 1) : (24, 25+bob)
                 // A far glove behind the near grip is occluded. Painting both there creates a second cuff
                 // poking out of the hand when the view changes from profile to three-quarter.
                 let handsApart = max(abs(secondPalm.0 - palm.0), abs(secondPalm.1 - palm.1)) > 3
@@ -312,8 +380,8 @@ struct StreetWardrobeOverlay: View {
                 if let held {
                     func atGrip(_ source: GraphicsContext) -> GraphicsContext {
                         var prop = source
-                        prop.translateBy(x: CGFloat(propGrip.0), y: CGFloat(propGrip.1))
-                        prop.rotate(by: .degrees(wrist.propAngle))
+                        prop.translateBy(x: CGFloat(baseX) + propDX, y: CGFloat(25 + bob) + propDY)
+                        prop.rotate(by: .degrees(sip?.angle ?? wrist.propAngle))
                         prop.translateBy(x: CGFloat(-baseX), y: CGFloat(-25-bob))
                         return prop
                     }
@@ -328,19 +396,47 @@ struct StreetWardrobeOverlay: View {
                         let prop = atGrip(context)
                         prop.draw(prop.resolve(held.image), in: frame)
                     }
-                    if family == 5 && subject == "held" && (gesture == "fan" || gesture == "fanSwitch") {
-                        // The hub and alternating blades stay attached to the elevated fan.
-                        let hub = (baseX + 2, 18 + bob)
-                        let horizontal = handLift < 3
-                        let blade = CGRect(x: hub.0 - (horizontal ? 2 : 0), y: hub.1 - (horizontal ? 0 : 2),
-                                           width: horizontal ? 5 : 1, height: horizontal ? 1 : 5)
-                        atGrip(context).fill(Path(blade), with: .color(Color(white: 0.91)), style: FillStyle(antialiased: false))
+                    let prop = atGrip(context)
+                    if family == 5 && subject == "held" && ["fanSwitch", "lift"].contains(gesture) {
+                        // Replace only the rotor face; the casing and switch stay fixed in the hand.
+                        var rotor = prop
+                        rotor.translateBy(x: 83 * 0.36, y: 53 * 0.36 + CGFloat(bob))
+                        rotor.fill(Path(ellipseIn: CGRect(x: -3.5, y: -3.5, width: 7, height: 7)),
+                                   with: .color(Color(red: 0.88, green: 0.95, blue: 0.85)))
+                        rotor.rotate(by: .degrees(Double(beatTick) * 43))
+                        for _ in 0..<3 {
+                            rotor.fill(Path(roundedRect: CGRect(x: -0.8, y: -3.1, width: 1.8, height: 2.9),
+                                            cornerRadius: 0.55), with: .color(Color(red: 0.26, green: 0.50, blue: 0.53)))
+                            rotor.rotate(by: .degrees(120))
+                        }
+                        rotor.fill(Path(ellipseIn: CGRect(x: -0.65, y: -0.65, width: 1.3, height: 1.3)),
+                                   with: .color(.yellow))
+                    }
+                    if family == 7 && subject == "held" && gesture == "warm" {
+                        // A small puff rises as the duck rolls the warmer between its palms.
+                        let rise = CGFloat(beatTick % 6) * 0.45
+                        prop.fill(Path(CGRect(x: 29, y: 20 - rise, width: 0.6, height: 1.2)),
+                                  with: .color(.white.opacity(0.65)))
+                    }
+                    if carriesUmbrella && subject == "held" && gesture == "shake" {
+                        let fall = CGFloat(beatTick % 6)
+                        for edge in [-10, 10] {
+                            prop.fill(Path(CGRect(x: CGFloat(front ? 18 : 22) + CGFloat(edge),
+                                                  y: CGFloat(bob) - 1 + fall, width: 0.65, height: 1.2)),
+                                      with: .color(family == 8 ? .white : .cyan))
+                        }
+                    }
+                    if sip?.swallow == true {
+                        // A brief feather fold under the jaw reads as a gulp while the lip stays planted.
+                        let x = front ? 20 : 23
+                        stroke((x,18 + bob), (x + 2,19 + bob), width: 1,
+                               color: Color(red: 0.52, green: 0.32, blue: 0.49))
                     }
                 }
                 if secondHand {
                     if let gloves {
                         var farHand = context
-                        farHand.translateBy(x: CGFloat(secondPalm.0-baseX), y: CGFloat(secondPalm.1-25-bob))
+                        farHand.translateBy(x: CGFloat(secondPalm.0-pose.gripX), y: CGFloat(secondPalm.1-25-bob))
                         farHand.draw(farHand.resolve(gloves.image), in: frame)
                     } else {
                         stroke(secondPalm, (secondPalm.0,secondPalm.1+1), width: 3, color: ink)
@@ -349,14 +445,14 @@ struct StreetWardrobeOverlay: View {
                 }
                 if let gloves {
                     var hand = context
-                    hand.translateBy(x: CGFloat(wristX-baseX), y: CGFloat(wristY-25-bob))
+                    hand.translateBy(x: CGFloat(wristX-pose.gripX), y: CGFloat(wristY-25-bob))
                     hand.draw(hand.resolve(gloves.image), in: frame)
                 } else {
                     stroke(palm, (palm.0,palm.1+1), width:4, color:ink)
                     stroke(palm, (palm.0,palm.1+1), width:2, color:skin)
                 }
             }
-            .frame(width: geometry.size.width, height: geometry.size.height + extra)
+            .frame(width: geometry.size.width * 1.4, height: geometry.size.height + extra)
             .offset(y: -extra)
         }
         .allowsHitTesting(false)

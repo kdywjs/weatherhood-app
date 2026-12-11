@@ -8,6 +8,7 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw
 
+from hand_props import portable_prop
 from sprite_grid import ART_SIZE, RIG_SIZE, render_pose, narrow_outline
 
 HERE = Path(__file__).resolve().parent
@@ -260,44 +261,30 @@ def accessory(t,slot,model,detail,view,bob):
         handheld(t,model,detail,view,bob)
 
 def handheld(t,model,detail,view,bob):
-    front=view=="front"
-    x=17 if front else (22 if view=="turn" else 25)
-    y=20+bob
-    if model in [0,1]:
-        tea=model==1
-        t.stamp(x-1,y,".kkkkkk../kwccccwk./kbhhhbbkk/kbhbbbs.k/kbbbbbsbk/.kssssk../..kkkk...")
-        if tea: t.stamp(x+3,y+1,"ia/w./wa")
-        else: t.stamp(x+2,y+1,"ww/.w")
-        t.stamp(x+1,y-4,".i/../w./.i")
-    elif model in [2,3]:
-        # Brown espresso and large square ice are visible through the takeaway cup.
-        pattern="....kk./...ab../.kkkkkk/kiwiiik/.cwcuk./.kccik./.khusk./.kccsk./..kkk.." if model==2 else "..kkk../.kbbbk./..kik../.khiik./kwhbbik/kibbssk/kwhhbbk/.kbbsk./..kkk.."
-        t.stamp(x-1,y-2,pattern)
-    elif model==4:
-        t.stamp(x-4,y-5,"..kkkkkk../.khhbhhhkk/khhhbshbbk/kbhbshbssk/.kbbsbbsk./..kbsbsk.../...kbsk..../....ak...../....sk.....")
-    elif model==5:
-        t.stamp(x-1,y-5,"..kkkk../.khhhhk./khwbbgbk/kbvghbbk/kbbvggbk/.kbsbbk./..kkkk../...hk.../...ak.../...sk...")
-    elif model in [6,8]:
-        # For umbrellas the renderer registers this tile eight pixels above the body:
-        # keep the grip in the hand while leaving two rows between scallops and hood.
-        cx=18 if front else (20 if view=="turn" else 22)
-        t.line(cx,5+bob,x+1,y+13,"k")
-        t.line(cx+1,6+bob,x+2,y+12,"g")
-        # A broad warm canopy with only two ribs. The scallops occupy the bottom row.
-        t.stamp(cx-12,bob,"...........kkk.........../.......kkkkhhbkkk......../.....kkhhhbhhhhbbkkk...../...kkhhhhbshhhhhbbbskk.../.kkhhhhhbshhhhhhbbbsbbkk./khhhhhhbshhhhhhhbbbsbbbbk/kkssskkkkksskkkkksskkkkkk")
-        if model==8:t.stamp(cx-7,2+bob,"ww..../.www../....ww")
-        t.stamp(x,y+12,"kb../kb.k/.bbk")
-    elif model==7:
-        t.stamp(x,y+1,".kkkkkk./khhhhbbk/kbbaabbk/khbaabsk/.kssssk./..kkkk..")
-        if detail==3: t.stamp(x+6,y+2,"kk/.a/.k")
-    elif model==9:
-        t.stamp(x,y-2,".kkkk./.khhk./.kssk./khhhbk/kbbabk/kbhhhk/kbbssk/kbbbsk/.kkkk.")
-    if model in [6,8]:
-        accents(t,cx-6,4+bob,detail)
+    if model not in (6, 8):
+        return  # Draw portable props directly on the 100-pixel canvas in finish_item.
+    front = view == "front"
+    x = 17 if front else (22 if view == "turn" else 25)
+    y = 20 + bob
+    # For umbrellas the renderer registers this tile eight pixels above the body:
+    # keep the grip in the hand while leaving two rows between scallops and hood.
+    cx=18 if front else (20 if view=="turn" else 22)
+    t.line(cx,5+bob,x+1,y+13,"k")
+    t.line(cx+1,6+bob,x+2,y+12,"g")
+    # A broad warm canopy with only two ribs. The scallops occupy the bottom row.
+    t.stamp(cx-12,bob,"...........kkk.........../.......kkkkhhbkkk......../.....kkhhhbhhhhbbkkk...../...kkhhhhbshhhhhbbbskk.../.kkhhhhhbshhhhhhbbbsbbkk./khhhhhhbshhhhhhhbbbsbbbbk/kkssskkkkksskkkkksskkkkkk")
+    if model == 8:
+        t.stamp(cx-7,2+bob,".i./iwi/.i.")
+        t.stamp(cx+3,3+bob,".w./wiw")
     else:
-        accents(t,x+1,y+(1 if model in [4,5] else 3),detail)
+        t.stamp(cx+3,2+bob,"hs./.hs/..s")
+    t.stamp(x,y+12,"kb../kb.k/.bbk")
+    accents(t,cx-6,4+bob,detail)
+
 
 def finish_item(tile, slot, model, detail, view, bob):
+    if slot == "Held" and model not in (6, 8):
+        return portable_prop(model, detail, bob, swatch_for(slot, model, detail))
     source = Image.frombytes("RGBA", (SIZE, SIZE), b"".join(b"".join(row) for row in tile.rows))
     image = render_pose(source)
     # These marks live on the finer grid. Clip them to fabric so a moving
@@ -340,14 +327,8 @@ def finish_item(tile, slot, model, detail, view, bob):
         for offset in (1, 3, 5):
             seam(x + offset, 19.1, 0.5, 0.7, "s")
     elif slot == "Held":
-        x = {"front": 17, "turn": 22, "side": 25}[view]
-        if model in (6, 8):
-            crown = {"front": 18, "turn": 20, "side": 22}[view]
-            seam(crown + 1, 1.3, 3, 3.5, "s")
-        elif model in (4, 5):
-            seam(x + 1, 16.5, 2, 2.5, "h")
-        else:
-            seam(x + 0.8, 22, 0, 1.6, "h")
+        crown = {"front": 18, "turn": 20, "side": 22}[view]
+        seam(crown + 1, 1.3, 3, 3.5, "s")
 
     # Preserve all silhouette/ink edges, including thin straps and the umbrella shaft.
     ink = tuple(INK)

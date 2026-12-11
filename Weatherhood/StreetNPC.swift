@@ -44,6 +44,7 @@ struct StreetPageFollow {
 }
 
 struct StreetNPCPose {
+    var beatTick = 0
     var forwardLean = 0.0
     var breathing = 0.0
     var reachTarget: CGPoint? = nil
@@ -179,7 +180,7 @@ struct StreetNPC {
                 let origin = previous.lift(at: 10)
                 lift = origin + Int((Double(lift - origin) * Double(beatTime + 1) / 4).rounded())
             }
-            return StreetNPCPose(offsetPixels: offset, facesLeft: direction < 0, front: front, walkFrame: walk,
+            return StreetNPCPose(beatTick: beatTime, offsetPixels: offset, facesLeft: direction < 0, front: front, walkFrame: walk,
                                  turning: turning, blinking: blinking, handLift: lift, gesture: action.rawValue, bobPixels: 0,
                                  subject: actor.name, category: actor.category, actionID: actionID)
         }

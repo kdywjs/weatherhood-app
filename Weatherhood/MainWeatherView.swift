@@ -894,13 +894,15 @@ struct MainWeatherView: View {
     }
 
     private func character(height: CGFloat, items: [WardrobeItem], pose: StreetNPCPose) -> some View {
-        Button(action: speakCharacter) {
-            Image(pose.bodyAsset)
-                .resizable()
-                .interpolation(.none)
+        let drink = DrinkContact(family: items.first { $0.slot == .held }.map { $0.index / 5 },
+                                 gesture: pose.gesture, subject: pose.subject,
+                                 pose: WardrobePose(front: pose.front, turning: pose.turning, walkFrame: pose.walkFrame),
+                                 tick: pose.beatTick)
+        return Button(action: speakCharacter) {
+            StreetDuckBody(asset: pose.bodyAsset, drink: drink)
                 .overlay {
                     StreetWardrobeOverlay(bodyAsset: pose.bodyAsset, items: items, front: pose.front, walkFrame: pose.walkFrame,
-                                          handLift: pose.handLift, gesture: pose.gesture, subject: pose.subject, turning: pose.turning, reachTarget: pose.reachTarget)
+                                          handLift: pose.handLift, gesture: pose.gesture, beatTick: pose.beatTick, subject: pose.subject, turning: pose.turning, reachTarget: pose.reachTarget)
                 }
                 .frame(width: height, height: height)
                 .scaleEffect(x: pose.facesLeft ? -1 : 1, y: 1)

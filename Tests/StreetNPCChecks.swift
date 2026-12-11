@@ -25,8 +25,34 @@ struct StreetNPCChecks {
         try checkArt()
         checkUmbrellaDepth()
         checkSelection()
+        checkDrinkContact()
         checkMotion()
         checkSequenceCoverage()
+    }
+
+    private static func checkDrinkContact() {
+        let lips: [(Int, CGPoint)] = [(0, CGPoint(x: 66, y: 54)), (1, CGPoint(x: 66, y: 54)),
+                                      (2, CGPoint(x: 97, y: 51)), (3, CGPoint(x: 74, y: 50)),
+                                      (9, CGPoint(x: 74, y: 50))]
+        for pose in WardrobePose.allCases {
+            for (family, lip) in lips {
+                for tick in 0...10 {
+                    let motion = DrinkContact(family: family, gesture: "sip", subject: "held", pose: pose, tick: tick)!
+                    precondition(motion.swallow == (5...6).contains(tick))
+                    if tick == 0 || tick == 10 { precondition(motion.translation == .zero && motion.angle == 0) }
+                    if (3...7).contains(tick) {
+                        let a = motion.angle * .pi / 180, x = lip.x * 0.36 - 26, y = lip.y * 0.36 - 25
+                        let tipX = 26 + motion.translation.x + x * cos(a) - y * sin(a)
+                        let tipY = 25 + motion.translation.y + x * sin(a) + y * cos(a)
+                        let billX: CGFloat = pose == .front ? 85 : (pose == .turn ? 87 : 93)
+                        precondition(abs(tipX - billX * 0.36 - motion.headOffset.width) < 0.01 && abs(tipY - 47 * 0.36 - motion.headOffset.height) < 0.01)
+                        if family == 2 { precondition(a == 0) }
+                    }
+                }
+            }
+        }
+        precondition(DrinkContact(family: 5, gesture: "sip", subject: "held", pose: .front, tick: 5) == nil)
+        print("PASS drink contact: five drinks approach, hold, swallow and release")
     }
 
     private static func checkBodyFrames() throws {
