@@ -33,7 +33,6 @@ enum WardrobePose: Int, CaseIterable {
 
     var bob: Int { self == .walk1 || self == .walk3 ? 1 : 0 }
     var gripX: Int { self == .turn ? 23 : (self == .front ? 19 : 26) }
-    var nearShoulderX: Int { self == .turn ? 15 : (self == .front ? 14 : 16) }
     var farShoulderX: Int { self == .turn ? 23 : (self == .front ? 24 : 22) }
 }
 
@@ -60,7 +59,7 @@ enum StreetUmbrella {
     static let lift = 8
     static let headroom = 10
     static let canopyRows = 7
-    static let headRows = 20
+    static let headRows = 22
 
     static func matches(_ family: Int?) -> Bool { family == 6 || family == 8 }
 
@@ -74,7 +73,7 @@ enum StreetUmbrella {
             let lifting = min(1, open / 0.35)
             let spreading = max(0, (open - 0.35) / 0.65)
             width = 0.20 + spreading * 0.80
-            length = 2.6 - lifting * 1.6
+            length = 2.1 - lifting * 1.1
             tilt = 65 * (1 - spreading)
         }
     }
@@ -88,6 +87,7 @@ struct WardrobeItem: Identifiable, Hashable {
 
 /// Register the actual straw tip, mug rim or spout to the bill during a sip.
 struct DrinkContact {
+    static let carry = CGPoint(x: -1.8, y: 2.88)
     let translation: CGPoint
     let angle: Double
     let swallow: Bool
@@ -111,9 +111,9 @@ struct DrinkContact {
         angle = tilt * progress
         let radians = angle * .pi / 180
         let dx = lip.x * 0.36 - 26, dy = lip.y * 0.36 - 25
-        let billX: Double = pose == .front ? 85 : (pose == .turn ? 87 : 93)
-        translation = CGPoint(x: headOffset.width + progress * (billX * 0.36 - 26 - dx * cos(radians) + dy * sin(radians)),
-                              y: headOffset.height + progress * (47 * 0.36 - 25 - dx * sin(radians) - dy * cos(radians)))
+        let billX: Double = pose == .front ? 89 : (pose == .turn ? 91 : 97)
+        translation = CGPoint(x: Self.carry.x * (1 - progress) + headOffset.width + progress * (billX * 0.36 - 26 - dx * cos(radians) + dy * sin(radians)),
+                              y: Self.carry.y * (1 - progress) + headOffset.height + progress * (52 * 0.36 - 25 - dx * sin(radians) - dy * cos(radians)))
     }
 }
 
@@ -188,7 +188,7 @@ struct StreetDuckBody: View {
         if let drink, drink.headOffset != .zero {
             GeometryReader { geometry in
                 let unit = geometry.size.height / 36
-                let neck = 20 * unit
+                let neck = 22 * unit
                 ZStack(alignment: .topLeading) {
                     sprite.mask(alignment: .bottom) { Rectangle().frame(height: geometry.size.height - neck) }
                     sprite.mask(alignment: .top) { Rectangle().frame(height: neck) }
@@ -277,10 +277,16 @@ struct StreetWardrobeOverlay: View {
         let carriesUmbrella = StreetUmbrella.matches(family)
         let baseX = held != nil && !carriesUmbrella ? 26 : pose.gripX
         let sip = DrinkContact(family: family, gesture: gesture, subject: subject, pose: pose, tick: beatTick)
-        let propDX = sip?.translation.x ?? CGFloat(wrist.propDX)
-        let propDY = sip?.translation.y ?? CGFloat(wrist.propDY)
-        let palmX = reachTarget.map { Int($0.x.rounded()) } ?? (baseX + (sip.map { Int($0.translation.x.rounded()) } ?? wrist.dx))
-        let palmY = reachTarget.map { Int($0.y.rounded()) } ?? (25 + bob + (sip.map { Int($0.translation.y.rounded()) } ?? wrist.dy))
+        let portable = held != nil && !carriesUmbrella
+        let carry = portable ? DrinkContact.carry : CGPoint.zero
+        let propDX = sip?.translation.x ?? (carry.x + CGFloat(wrist.propDX))
+        let propDY = sip?.translation.y ?? (carry.y + CGFloat(wrist.propDY))
+        let carrying = portable && subject == "held"
+        let fingerInset = family == 5 ? 0 : 2
+        let palmX = reachTarget.map { Int($0.x.rounded()) }
+            ?? (carrying ? baseX + Int(propDX.rounded()) - fingerInset : baseX + wrist.dx)
+        let palmY = reachTarget.map { Int($0.y.rounded()) }
+            ?? (carrying ? 25 + bob + Int(propDY.rounded()) : 25 + bob + wrist.dy)
         return GeometryReader { geometry in
             let extra = carriesUmbrella ? geometry.size.height * CGFloat(StreetUmbrella.headroom) / 36 : 0
             Canvas { context, size in
@@ -317,13 +323,11 @@ struct StreetWardrobeOverlay: View {
                     }
                 }
                 guard outer != nil || held != nil || gloves != nil else { return }
-                let occupied = held != nil || gloves != nil
-                let restingArm = !occupied && (gesture == "stroll" || gesture == "rest")
-                let restX = pose == .turn ? 19 : (front ? 17 : 18 + [0,1,3,1][walkFrame ?? 0])
-                let wristX = restingArm ? restX : palmX
-                let wristY = restingArm ? 25 + bob : palmY
-                let shoulder = (pose.nearShoulderX, 21 + bob)
-                let elbow = (max(shoulder.0 + 1, wristX - 5), max(20+bob, min(26+bob,wristY+1)))
+                let restingArm = held == nil && (gesture == "stroll" || gesture == "rest")
+                let shoulder = (front ? 13 : 15, 25 + bob)
+                let swing = [0, 1, 2, 1][walkFrame ?? 0]
+                let wristX = restingArm ? shoulder.0 + swing : palmX
+                let wristY = restingArm ? 28 + bob : palmY
                 let skin = Color(red: 171.0 / 255, green: 109.0 / 255, blue: 163.0 / 255)
                 let fabric = sleeve.map(Self.sleeveColor) ?? skin
                 let ink = Color(red: 0.16, green: 0.09, blue: 0.18)
@@ -373,10 +377,8 @@ struct StreetWardrobeOverlay: View {
                     stroke(farShoulder, secondPalm, width: 4, color: ink)
                     stroke(farShoulder, secondPalm, width: 2, color: fabric)
                 }
-                stroke(shoulder, elbow, width: 5, color: ink)
-                stroke(elbow, palm, width: 4, color: ink)
-                stroke(shoulder, elbow, width: 3, color: fabric)
-                stroke(elbow, palm, width: 2, color: sleeve?.slot == .tee ? skin : fabric)
+                drawSleeve(in: context, from: shoulder, to: palm, fabric: fabric,
+                           short: sleeve?.slot == .tee, skin: skin, ink: ink)
                 if let held {
                     func atGrip(_ source: GraphicsContext) -> GraphicsContext {
                         var prop = source
@@ -429,7 +431,7 @@ struct StreetWardrobeOverlay: View {
                     if sip?.swallow == true {
                         // A brief feather fold under the jaw reads as a gulp while the lip stays planted.
                         let x = front ? 20 : 23
-                        stroke((x,18 + bob), (x + 2,19 + bob), width: 1,
+                        stroke((x,20 + bob), (x + 2,21 + bob), width: 1,
                                color: Color(red: 0.52, green: 0.32, blue: 0.49))
                     }
                 }
@@ -457,6 +459,41 @@ struct StreetWardrobeOverlay: View {
         }
         .allowsHitTesting(false)
         .accessibilityHidden(true)
+    }
+
+    /// The shoulder stays round while the cuff follows the grip at any angle.
+    private func drawSleeve(in context: GraphicsContext, from shoulder: (Int, Int), to palm: (Int, Int),
+                            fabric: Color, short: Bool, skin: Color, ink: Color) {
+        var layer = context
+        let dx = CGFloat(palm.0 - shoulder.0)
+        let dy = CGFloat(palm.1 - shoulder.1)
+        let length = max(3, hypot(dx, dy))
+        layer.translateBy(x: CGFloat(shoulder.0) + 0.5, y: CGFloat(shoulder.1) + 0.5)
+        layer.rotate(by: .radians(atan2(dy, dx)))
+        let end = short ? length * 0.62 : length - 0.6
+        func panel(_ points: [CGPoint], _ color: Color, outline: Bool = false) {
+            var path = Path()
+            path.addLines(points)
+            path.closeSubpath()
+            layer.fill(path, with: .color(color), style: FillStyle(antialiased: false))
+            if outline {
+                layer.stroke(path, with: .color(ink), style: StrokeStyle(lineWidth: 0.36, lineJoin: .round))
+            }
+        }
+        if short {
+            panel([CGPoint(x: 0, y: -1.4), CGPoint(x: length, y: -1.2),
+                   CGPoint(x: length, y: 1.2), CGPoint(x: 0, y: 1.4)], skin, outline: true)
+        }
+        panel([CGPoint(x: -2.8,y: 0), CGPoint(x: -2,y: -2), CGPoint(x: 0,y: -2.9),
+               CGPoint(x: end * 0.6,y: -2.5), CGPoint(x: end,y: -1.9), CGPoint(x: end,y: 2),
+               CGPoint(x: end * 0.5,y: 2.8), CGPoint(x: 0,y: 2.9), CGPoint(x: -2,y: 2)], fabric, outline: true)
+        panel([CGPoint(x: -2,y: 0), CGPoint(x: -1,y: -1.8), CGPoint(x: 0.5,y: -2.3),
+               CGPoint(x: 1.3,y: -1.5), CGPoint(x: -0.5,y: -1.2)], .white.opacity(0.32))
+        panel([CGPoint(x: -2,y: 1), CGPoint(x: 0,y: 1.8), CGPoint(x: end,y: 1),
+               CGPoint(x: end,y: 1.9), CGPoint(x: 0,y: 2.7)], ink.opacity(0.38))
+        panel([CGPoint(x: end - 1.2,y: -2.1), CGPoint(x: end,y: -2),
+               CGPoint(x: end,y: 2), CGPoint(x: end - 1.2,y: 2.2)],
+              Color(red: 1, green: 0.87, blue: 0.56), outline: true)
     }
 
     // RGB triplets are exported alongside the five garment atlases, in catalog order.

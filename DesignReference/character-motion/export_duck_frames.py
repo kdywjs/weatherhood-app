@@ -14,6 +14,35 @@ HERE = Path(__file__).resolve().parent
 SETS = HERE.parents[1] / "Weatherhood" / "Assets.xcassets"
 
 
+def compact_body(frame, name):
+    """Keep the walk's planted foot positions and lift the feather on alternate steps."""
+    walk = name.startswith("Walk")
+    bob = 3 if name in ("Walk1", "Walk3") else 0
+    body = Image.new("RGBA", frame.size)
+    draw = ImageDraw.Draw(body)
+    ink, skin, shade = "#351a36", "#ab70aa", "#774678"
+    # The original legs carry the timing of each planted / passing stride.
+    body.paste(frame.crop((0, 86 + bob, 100, 100)), (0, 86 + bob))
+    ankles = {"Walk0": (37, 62), "Walk1": (42, 54), "Walk2": (32, 64),
+              "Walk3": (42, 59)}.get(name, (39, 58))
+    for hip, ankle in zip((41, 58), ankles):
+        leg = [(hip, 80 + bob), (ankle, 87 + bob)]
+        draw.line(leg, fill=ink, width=9)
+        draw.line(leg, fill=shade, width=6)
+    x = 0 if walk else (-2 if name == "Turning" else -4)
+    def polygon(points, color, outline=None):
+        draw.polygon([(u + x, v + bob) for u, v in points], fill=color, outline=outline)
+    tip = 66 - (2 if name in ("Walk1", "Walk3") else 0)
+    polygon([(36,76),(32,73),(29,70),(29,tip),(26,tip+1),(23,70),(23,73),
+             (20,71),(19,74),(21,78),(25,81),(30,83),(36,83)], skin, ink)
+    polygon([(21,75),(25,78),(33,79),(34,82),(30,82),(25,80)], shade)
+    polygon([(24,73),(24,70),(28,tip+2),(26,71),(26,74)], "#d49ac9")
+    draw.ellipse((33, 51 + bob, 66, 85 + bob), fill=skin, outline=ink)
+    head = frame.crop((0, 0, 100, 54 + bob))
+    body.alpha_composite(head.resize((110, 60 + bob), Image.Resampling.NEAREST), (-5, 0))
+    return body
+
+
 def export_frames():
     idle = Image.open(HERE / "duck-study/Idle100.png").convert("RGBA")
     with ZipFile(HERE / "StreetPlatypus.pxo") as archive:
@@ -41,6 +70,7 @@ def export_frames():
             else:
                 frame = render_pose(frame)
             frame = narrow_outline(frame, [(50, 21, 46, 255), (53, 21, 41, 255)], protect_face=True)
+            frame = compact_body(frame, name)
             directory = SETS / f"Platypus{name}.imageset"
             manifest = json.loads((directory / "Contents.json").read_text())
             frame.save(directory / manifest["images"][0]["filename"], optimize=True)

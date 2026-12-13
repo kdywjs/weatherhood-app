@@ -99,23 +99,18 @@ def clothing(t,slot,cut,detail,view,bob):
     # shoulders, underarm and hem separately; the hand, feet and bill retain their body anchors.
     chest={"front":21,"turn":22,"side":23}[view]
     center={"front":18,"turn":19,"side":20}[view]
-    left,right={"front":(10,25),"turn":(11,25),"side":(12,26)}[view]
-    ease={"Tee":0,"LongSleeve":0,"Jacket":1,"Puffer":2,"Raincoat":2}[slot]
-    left-=ease
-    right+=ease
     hem={"Tee":8,"LongSleeve":9,"Jacket":10,"Puffer":10,"Raincoat":11}[slot]
     length=hem+[0,0,1,0,1,0,0,1,0,1][cut]
     y=19+bob
-    shoulder = (left+1, right-2)
-    hip = (left, right)
-    silhouette = [(center-4, center+3), shoulder]
-    for dy in range(2,length):
-        if slot in ("Jacket","Raincoat") and dy >= length-3:
-            silhouette.append((left-1, right+1 if dy < length-1 else right))
-        elif dy == length-1:
-            silhouette.append((left+2, right-1))
-        else:
-            silhouette.append(hip)
+    # Ease stays at the shoulders; taper all five families towards the feet.
+    padding = int(slot in ("Puffer", "Raincoat"))
+    left, right = 12 - padding, 24 + padding
+    if view == "front":
+        left -= 1
+    silhouette = [(14, 22), (left + 1, right - 1)]
+    for dy in range(2, length):
+        taper = max(0, dy - length + 3)
+        silhouette.append((left + taper // 2, right - taper))
     t.panel(0,y,silhouette)
     # Embroidery, zip and quilting never poke through the cut edge, even on the three-quarter pose.
     t.clip={(x,y+dy) for dy,(first,last) in enumerate(silhouette) for x in range(first,last+1)}
@@ -340,7 +335,23 @@ def finish_item(tile, slot, model, detail, view, bob):
                 base = image.getpixel((x, y))
                 if color[3] and base[3] and base != ink:
                     image.putpixel((x, y), color)
-    return narrow_outline(image, [tuple(INK)])
+    image = narrow_outline(image, [tuple(INK)])
+    if slot in SLOTS[:5]:
+        # Fit the smaller torso from collar to hem without resampling facial accessories.
+        top = 50 + 3 * bob
+        fitted = Image.new("RGBA", image.size)
+        panel = image.crop((0, top, 100, image.getbbox()[3]))
+        fitted.paste(panel.resize((94, 27 if slot in ("Tee", "LongSleeve") else 30), Image.Resampling.NEAREST), (3, top + 7))
+        return fitted
+    if slot in ("Eyes", "Neck", "LowerFace"):
+        fitted = Image.new("RGBA", image.size)
+        fitted.paste(image.resize((110, 111), Image.Resampling.NEAREST), (-5, 0))
+        return fitted
+    if slot == "Back":
+        fitted = Image.new("RGBA", image.size)
+        fitted.paste(image.resize((84, 80), Image.Resampling.NEAREST), (9, 18))
+        return fitted
+    return image
 
 
 def build():
